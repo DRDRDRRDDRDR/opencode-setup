@@ -1,0 +1,67 @@
+{
+  "name": "retc-opencode-reasoning-translator",
+  "version": "0.3.0",
+  "description": "OpenCode Desktop GUI plugin: live Simplified Chinese translation of the model's English reasoning in a side panel (retc = reasoning english to chinese).",
+  "type": "module",
+  "license": "MIT",
+  "author": "heyuan29171",
+  "main": "./src/index.ts",
+  "homepage": "https://github.com/DRDRDRRDDRDR/retc-opencode-reasoning-translator",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DRDRDRRDDRDR/retc-opencode-reasoning-translator.git"
+  },
+  "bugs": {
+    "url": "https://github.com/DRDRDRRDDRDR/retc-opencode-reasoning-translator/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-desktop",
+    "opencode-gui",
+    "reasoning",
+    "thinking",
+    "translation",
+    "chinese",
+    "retc"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts",
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "files": [
+    "src",
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "watch": "vite build --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.3.0",
+    "@rollup/rollup-win32-x64-msvc": "^4.68.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "solid-js": "^1.9.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "vite-plugin-solid": "^2.11.0"
+  },
+  "contributors": [
+    {
+      "name": "heyuan29171 (upstream)"
+    },
+    {
+      "name": "DRDRDRRDDRDR"
+    }
+  ]
+}

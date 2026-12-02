@@ -6,12 +6,22 @@
   1. Replace <ROOT> / <HOME> placeholders in config/opencode.jsonc
   2. Copy config and skills into ~/.config/opencode
   3. Run bun install + build for the local plugins
+  4. Install agent-purge into its auto-discovered plugin dir
+  5. Seed the persona library at ~/.agent-purge
+
+.PARAMETER SkipPurge
+  Do not install agent-purge or its persona library.
+
+.PARAMETER SkipRetc
+  Do not install the retc reasoning-translator GUI plugin.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\setup.ps1
 #>
 param(
   [switch]$SkipBuild,
+  [switch]$SkipPurge,
+  [switch]$SkipRetc,
   [string]$ConfigDir = "$env:USERPROFILE\.config\opencode"
 )
 
@@ -97,6 +107,64 @@ if (Test-Path $skillsSrc) {
     } else {
       Write-Host "skill exists, skip: $($_.Name)" -ForegroundColor DarkGray
     }
+  }
+}
+
+# ---------------------------------------------------------------- agent-purge
+# The plugin lives in <config>/plugins, which OpenCode scans automatically, so it
+# does not need an entry in the plugins array. Its persona library lives outside
+# the config tree, at ~/.agent-purge, and the plugin resolves that path at runtime
+# (AGENT_PURGE_HOME wins if set).
+if (-not $SkipPurge) {
+  $purgeSrc = Join-Path $root "purge"
+  if (Test-Path $purgeSrc) {
+    $plugDst = Join-Path $ConfigDir "plugins"
+    New-Item -ItemType Directory -Force $plugDst | Out-Null
+    Copy-Item (Join-Path $purgeSrc "agent-purge-v2.ts") (Join-Path $plugDst "agent-purge-v2.ts") -Force
+    Write-Host "agent-purge plugin installed" -ForegroundColor Green
+
+    $personaDst = Join-Path $env:USERPROFILE ".agent-purge"
+    $personaSrc = Join-Path $purgeSrc "personas"
+    if ((Test-Path $personaSrc) -and -not (Test-Path (Join-Path $personaDst "personas\active.md"))) {
+      New-Item -ItemType Directory -Force (Join-Path $personaDst "personas") | Out-Null
+      Copy-Item (Join-Path $personaSrc "*.md") (Join-Path $personaDst "personas") -Force
+      Copy-Item (Join-Path $purgeSrc "state.json") (Join-Path $personaDst "state.json") -Force
+      Write-Host "persona library seeded at $personaDst" -ForegroundColor Green
+    } else {
+      Write-Host "persona library exists, skip seeding" -ForegroundColor DarkGray
+    }
+  } else {
+    Write-Host "skip agent-purge (purge/ missing)"
+  }
+}
+
+# ------------------------------------------------------------------ retc GUI
+# Desktop-only plugin: translates the model's English reasoning into Simplified
+# Chinese in a side panel. It needs its npm deps installed because OpenCode loads
+# src/index.ts directly and the GUI bundle is referenced by path.
+if (-not $SkipRetc) {
+  $retcSrc = Join-Path $root "plugins\retc"
+  if (Test-Path $retcSrc) {
+    $retcDst = Join-Path $ConfigDir "plugins\retc"
+    if (Test-Path $retcDst) {
+      Write-Host "retc exists, skip" -ForegroundColor DarkGray
+    } else {
+      New-Item -ItemType Directory -Force $retcDst | Out-Null
+      Copy-Item (Join-Path $retcSrc "*") $retcDst -Recurse -Force
+      Push-Location $retcDst
+      try {
+        & cmd /c "npm install --no-audit --no-fund --loglevel=error >nul 2>&1"
+        if ($LASTEXITCODE -eq 0) {
+          Write-Host "retc installed and deps resolved" -ForegroundColor Green
+        } else {
+          Write-Host "retc copied, npm install exited $LASTEXITCODE" -ForegroundColor Yellow
+        }
+      } finally {
+        Pop-Location
+      }
+    }
+  } else {
+    Write-Host "skip retc (plugins/retc missing)"
   }
 }
 

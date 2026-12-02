@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "persona": "xiaomajiang",
+  "default": {
+    "harness": null,
+    "mode": "replace"
+  },
+  "armed": {
+    "opencode2": [
+      "install"
+    ]
+  },
+  "overrides": {},
+  "projectDirs": {},
+  "piAuto": false,
+  "piUserLayer": false,
+  "ompAuto": false,
+  "dshProfiles": null,
+  "disabledHarnesses": [],
+  "pausedInstalls": []
+}

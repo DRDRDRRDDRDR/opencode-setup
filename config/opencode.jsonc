@@ -46,7 +46,18 @@
     },
 
     // let the agent set its own goal, built on the native /goal engine
-    "<ROOT>/plugins/opencode-goal-tools"
+    "<ROOT>/plugins/opencode-goal-tools",
+
+    // persona injection. The plugin file lives in <config>/plugins, which
+    // OpenCode scans automatically; listing it here keeps load order explicit.
+    // Set AGENT_PURGE_HOME to relocate the persona library, it defaults to
+    // ~/.agent-purge.
+    "<HOME>/.config/opencode/plugins/agent-purge-v2.ts",
+
+    // global Kanban board. The 9 board_* agent tools need OpenCode Desktop open
+    // and connected to the same server: Desktop owns the board storage and the
+    // server side only relays through its RPC bridge.
+    "opencode-board"
   ],
 
   // ---------------------------------------------------------------
