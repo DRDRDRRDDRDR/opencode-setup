@@ -1,0 +1,37 @@
+{
+  "name": "opencode-goal-tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "description": "Agent-callable goal tools on top of OpenCode's built-in /goal engine",
+  "license": "MIT",
+  "author": "DRDRDRRDDRDR",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DRDRDRRDDRDR/opencode-goal-tools.git"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-v2",
+    "goal",
+    "goal-mode",
+    "agent"
+  ],
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target node --format esm --external @opencode/plugin",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.4.3"
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "name": "opencode-providers-hub",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "license": "MIT",
+  "author": "DRDRDRRDDRDR",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-v2",
+    "dsh",
+    "providers",
+    "gateway"
+  ],
+  "description": "OpenCode V2 plugin that hosts the DSH providers hub, migrates its accounts and credentials, and exposes its model routes as an OpenAI-compatible provider.",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "typecheck": "tsc --noEmit",
+    "probe": "bun run scripts/probe.ts",
+    "verify": "bun run scripts/verify-state-dir.ts && bun run scripts/verify-jethub.ts && bun run scripts/verify-pages.ts && bun run scripts/verify-import-ui.ts && bun run scripts/verify-logins.ts && bun run scripts/verify-strip.ts && bun run scripts/verify-labels.ts && bun run scripts/verify-download.ts && bun run scripts/verify-hub-shape.ts && bun run scripts/check-rpc-parity.ts"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/cosmokit": "^1.8.5",
+    "@deepseek-ai/dsh-attachment-local": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-commands": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-credentials": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-credentials-local": "0.2.1-rc.5",
+    "@deepseek-ai/dsh-llm": "0.2.1-rc.5",
+    "@deepseek-ai/schemastery": "^3.19.0",
+    "@opencode/plugin": "^2.4.3",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "dsh-providers-hub": "2.42.261201",
+    "luma-mcp": "^1.7.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "electron": "^45.0.0",
+    "happy-dom": "^21.0.4",
+    "solid-js": "^1.9.0",
+    "typescript": "^5.9.0",
+    "vite": "^8.0.0",
+    "vite-plugin-solid": "^2.11.0"
+  }
+}

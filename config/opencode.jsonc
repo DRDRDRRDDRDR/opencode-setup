@@ -1,0 +1,86 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // ---------------------------------------------------------------
+  // Plugins
+  // The four entries pointing at <ROOT>/plugins are rewritten to
+  // absolute paths by setup.ps1. Replace <ROOT> yourself if deploying
+  // by hand.
+  // ---------------------------------------------------------------
+  "plugins": [
+    // persistent memory
+    "opencode-mem@latest",
+
+    // MCP connector marketplace (local build)
+    "<ROOT>/plugins/opencode-mcp-connector",
+
+    // restart tool that resumes the current session
+    "<ROOT>/plugins/opencode-self-restart",
+
+    // multi-account model aggregate gateway
+    "<ROOT>/plugins/opencode-providers-hub",
+
+    // rewrite `required: null` in tool schemas for strict gateways
+    "<ROOT>/plugins/opencode-schema-sanitize",
+
+    // iOS push notifications
+    "opencode-mobile-notifications",
+
+    // restore V2-removed todowrite / todoread and /todo
+    "opencode-todolist",
+
+    // adaptive Chinese session titles
+    "@myoldtime/opencode-session-autotitle@0.1.7",
+
+    // detect and interrupt model repetition loops.
+    // poolUnitMinChars defaults to 8, which misses 3-character loops such as
+    // "execute." repeating; measured, 2 is the smallest value that catches
+    // them without false positives on normal prose.
+    {
+      "package": "opencode-loop-recover",
+      "options": {
+        "thresholds": {
+          "poolUnitMinChars": 2
+        }
+      }
+    },
+
+    // let the agent set its own goal, built on the native /goal engine
+    "<ROOT>/plugins/opencode-goal-tools"
+  ],
+
+  // ---------------------------------------------------------------
+  // MCP servers
+  // Keep tokens in ~/.config/opencode/secrets/<name> and inject them with
+  // {file:...}. Never put a token in this file.
+  // ---------------------------------------------------------------
+  "mcp": {
+    "servers": {
+      "cloudflare-api": {
+        "type": "remote",
+        "url": "https://mcp.cloudflare.com/mcp",
+        "headers": {
+          "Accept": "application/json, text/event-stream"
+        }
+      },
+      "github": {
+        "type": "remote",
+        "url": "https://api.githubcopilot.com/mcp/",
+        "oauth": false,
+        "headers": {
+          "Accept": "application/json, text/event-stream",
+          "Authorization": "Bearer {file:<HOME>/.config/opencode/secrets/github-token}"
+        }
+      },
+      "gitee": {
+        "type": "remote",
+        "url": "https://api.gitee.com/mcp",
+        "oauth": false,
+        "headers": {
+          "Accept": "application/json, text/event-stream",
+          "Authorization": "Bearer {file:<HOME>/.config/opencode/secrets/gitee-token}"
+        }
+      }
+    }
+  }
+}

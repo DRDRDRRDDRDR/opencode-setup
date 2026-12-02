@@ -1,0 +1,46 @@
+{
+  "name": "opencode-self-restart",
+  "version": "0.1.0",
+  "description": "OpenCode V2 plugin: a restart tool that restarts the background server and automatically resumes the current session.",
+  "type": "module",
+  "license": "MIT",
+  "author": "DRDRDRRDDRDR",
+  "homepage": "https://github.com/DRDRDRRDDRDR/opencode-self-restart",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DRDRDRRDDRDR/opencode-self-restart.git"
+  },
+  "bugs": {
+    "url": "https://github.com/DRDRDRRDDRDR/opencode-self-restart/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-v2",
+    "restart",
+    "reload",
+    "desktop"
+  ],
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

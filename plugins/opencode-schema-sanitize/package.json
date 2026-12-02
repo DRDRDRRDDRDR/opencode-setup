@@ -1,0 +1,17 @@
+{
+  "name": "opencode-schema-sanitize",
+  "version": "0.1.0",
+  "description": "OpenCode V2 plugin: rewrite `required: null` in outgoing tool schemas so strict OpenAI-compatible gateways accept the request.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@opencode/plugin": "^2.4.3"
+  }
+}

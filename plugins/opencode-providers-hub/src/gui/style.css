@@ -1,0 +1,418 @@
+.ph-root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 2px 24px;
+  font-size: 13px;
+}
+
+.ph-header h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.ph-header p {
+  margin: 0;
+  color: var(--text-weak, #8a8f98);
+}
+
+.ph-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border-weak, #2a2d33);
+}
+
+.ph-tab {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--text-weak, #8a8f98);
+  cursor: pointer;
+  padding: 8px 12px;
+  font: inherit;
+}
+
+.ph-tab[data-active="true"] {
+  border-bottom-color: var(--accent, #4f8cff);
+  color: var(--text, #e6e8eb);
+}
+
+.ph-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ph-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.ph-btn {
+  appearance: none;
+  background: var(--surface, #1c1f24);
+  border: 1px solid var(--border, #30343b);
+  border-radius: 6px;
+  color: var(--text, #e6e8eb);
+  cursor: pointer;
+  padding: 6px 12px;
+  font: inherit;
+}
+
+.ph-btn:hover:not(:disabled) {
+  border-color: var(--accent, #4f8cff);
+}
+
+.ph-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.ph-btn-sm {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.ph-danger {
+  border-color: #6d2a2a;
+  color: #ff8a8a;
+}
+
+.ph-provider {
+  border: 1px solid var(--border, #30343b);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.ph-provider-head {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: var(--surface, #1c1f24);
+}
+
+.ph-provider-title {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ph-provider-actions {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+}
+
+.ph-chevron {
+  color: var(--text-weak, #8a8f98);
+  width: 12px;
+  text-align: center;
+}
+
+.ph-badge {
+  background: #24282e;
+  border-radius: 4px;
+  color: var(--text-weak, #8a8f98);
+  padding: 1px 6px;
+  font-size: 11px;
+}
+
+.ph-badge[data-tone="ok"] {
+  background: #14301d;
+  color: #6fd48a;
+}
+
+.ph-badge[data-tone="warn"] {
+  background: #33231a;
+  color: #f0a56b;
+}
+
+.ph-muted {
+  color: var(--text-weak, #8a8f98);
+  font-size: 12px;
+}
+
+.ph-muted[data-tone="ok"] {
+  color: #6fd48a;
+}
+
+.ph-muted[data-tone="warn"] {
+  color: #f0a56b;
+}
+
+.ph-accounts {
+  border-top: 1px solid var(--border-weak, #2a2d33);
+  display: flex;
+  flex-direction: column;
+}
+
+.ph-account {
+  align-items: center;
+  border-bottom: 1px solid var(--border-weak, #2a2d33);
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 8px 12px;
+}
+
+.ph-account:last-child {
+  border-bottom: 0;
+}
+
+.ph-account-main {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ph-account-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.ph-error {
+  background: #331b1b;
+  border: 1px solid #6d2a2a;
+  border-radius: 6px;
+  color: #ffb3b3;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+}
+
+.ph-modal-backdrop {
+  align-items: center;
+  background: rgba(0, 0, 0, 0.55);
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  left: 0;
+  position: fixed;
+  right: 0;
+  top: 0;
+  z-index: 50;
+}
+
+.ph-modal {
+  background: var(--surface, #1c1f24);
+  border: 1px solid var(--border, #30343b);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+  padding: 18px;
+  width: calc(100% - 40px);
+}
+
+.ph-modal h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.ph-modal-footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.ph-link {
+  color: #7db0ff;
+  word-break: break-all;
+}
+
+.ph-panel {
+  border: 1px solid var(--border, #30343b);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.ph-row {
+  align-items: center;
+  border-bottom: 1px solid var(--border-weak, #2a2d33);
+  display: flex;
+  gap: 10px;
+  padding: 8px 0;
+}
+
+.ph-row:last-child {
+  border-bottom: 0;
+}
+
+.ph-row > span:first-child {
+  color: var(--text-weak, #8a8f98);
+  min-width: 120px;
+}
+
+.ph-key {
+  font-size: 12px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ph-json {
+  background: #14171b;
+  border-radius: 6px;
+  font-size: 11px;
+  max-height: 420px;
+  overflow: auto;
+  padding: 10px;
+}
+
+.ph-models {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border, #30343b);
+  border-radius: 8px;
+}
+
+.ph-model {
+  align-items: center;
+  border-bottom: 1px solid var(--border-weak, #2a2d33);
+  display: flex;
+  gap: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.ph-model:last-child {
+  border-bottom: 0;
+}
+
+.ph-model[data-disabled="true"] span {
+  color: var(--text-weak, #8a8f98);
+  text-decoration: line-through;
+}
+
+.ph-select {
+  background: var(--surface, #1c1f24);
+  border: 1px solid var(--border, #30343b);
+  border-radius: 6px;
+  color: var(--text, #e6e8eb);
+  padding: 6px 10px;
+  font: inherit;
+}
+
+.ph-notice {
+  background: #14301d;
+  border: 1px solid #2c5c3a;
+  border-radius: 6px;
+  color: #8fe0a6;
+  padding: 8px 10px;
+  word-break: break-all;
+}
+
+.ph-packages {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-weak, #2a2d33);
+  padding-top: 6px;
+}
+
+.ph-package {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 140px 140px;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12px;
+}
+
+.ph-textarea {
+  background: #14171b;
+  border: 1px solid var(--border, #30343b);
+  border-radius: 6px;
+  color: var(--text, #e6e8eb);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  min-height: 160px;
+  padding: 8px;
+  resize: vertical;
+  width: 100%;
+}
+
+.ph-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+  padding: 4px 2px;
+}
+
+.ph-pill-row {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 3px 0;
+}
+
+.ph-strip {
+  align-items: center;
+  color: var(--text-weak, #8a8f98);
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 11px;
+  gap: 12px;
+  justify-content: center;
+  padding: 4px 12px;
+  position: relative;
+}
+
+/* Overlay host for the upstream Token 用量 dialog. The dialog itself is
+   `position: fixed` and paints its own backdrop; this only gives it a mount
+   point directly under <body>, clear of any transformed ancestor. */
+.ph-ledger {
+  display: contents;
+}
+
+.ph-ledger-host {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+
+.ph-ledger-host > * {
+  pointer-events: auto;
+}
+
+.ph-strip:hover {
+  color: var(--text, #e6e8eb);
+}
+
+.ph-strip-item {
+  align-items: baseline;
+  display: inline-flex;
+  gap: 4px;
+}
+
+.ph-strip-item[data-active="true"] .ph-strip-name {
+  color: var(--text, #e6e8eb);
+  font-weight: 600;
+}
+
+.ph-strip-name {
+  opacity: 0.75;
+}
+
+.ph-strip-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.ph-strip-muted {
+  opacity: 0.6;
+}
+
+.ph-strip-error {
+  color: #ff8a8a;
+}

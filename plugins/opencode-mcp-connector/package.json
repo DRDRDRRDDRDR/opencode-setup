@@ -1,0 +1,52 @@
+{
+  "name": "opencode-mcp-connector",
+  "version": "0.1.0",
+  "description": "MCP marketplace and manager for OpenCode Desktop: browse a curated connector catalog, install, authenticate, toggle and remove MCP servers.",
+  "type": "module",
+  "license": "MIT",
+  "author": "DRDRDRRDDRDR",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DRDRDRRDDRDR/opencode-mcp-connector.git"
+  },
+  "homepage": "https://github.com/DRDRDRRDDRDR/opencode-mcp-connector#readme",
+  "bugs": {
+    "url": "https://github.com/DRDRDRRDDRDR/opencode-mcp-connector/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-desktop",
+    "mcp",
+    "model-context-protocol",
+    "mcp-marketplace",
+    "mcp-connector",
+    "oauth"
+  ],
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "vite build"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.2.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "electron": "^45.0.0",
+    "solid-js": "^1.9.0",
+    "typescript": "^7.0.0",
+    "vite": "^8.0.0",
+    "vite-plugin-solid": "^2.11.0"
+  }
+}
