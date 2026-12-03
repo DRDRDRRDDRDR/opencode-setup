@@ -1,4 +1,6 @@
-import { appendFileSync } from "node:fs"
+import { appendFileSync, mkdirSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { Plugin } from "@opencode/plugin"
 
 /**
@@ -14,12 +16,19 @@ import { Plugin } from "@opencode/plugin"
  * only, never on persisted config or history.
  */
 
-const LOG = "C:\\Users\\DR\\AppData\\Local\\Temp\\opencode\\schema-sanitize.log"
+// Debug log location. Resolved at runtime so the plugin installs anywhere:
+// $SCHEMA_SANITIZE_LOG wins, otherwise <tmpdir>/opencode-schema-sanitize.log.
+// Logging is best effort; a read-only temp dir must never break the hooks.
+const LOG = process.env.SCHEMA_SANITIZE_LOG || join(tmpdir(), "opencode-schema-sanitize.log")
 
 function log(line: string) {
   try {
     appendFileSync(LOG, `${new Date().toISOString()} ${line}\n`)
-  } catch {}
+  } catch {
+    try {
+      mkdirSync(join(tmpdir(), "opencode"), { recursive: true })
+    } catch {}
+  }
 }
 
 type Json = unknown
