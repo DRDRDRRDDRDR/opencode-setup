@@ -179,7 +179,10 @@ jobs:
           }
 
           $uploadBase = "https://uploads.github.com/repos/$env:GH_REPO/releases/$($release.id)/assets"
-          $uploadUrl  = "$uploadBase?name=$([uri]::EscapeDataString($zip.Name))"
+          # ${...} delimits the variable: "$uploadBase?name=" would be parsed as a
+          # variable called uploadBase?name, which expands to an empty string and
+          # produces a relative URI that HttpClient rejects.
+          $uploadUrl  = "${uploadBase}?name=$([uri]::EscapeDataString($zip.Name))"
           $uploadHeaders = $headers.Clone()
           $uploadHeaders['Content-Type'] = 'application/zip'
 
