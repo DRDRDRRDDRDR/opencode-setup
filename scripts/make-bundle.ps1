@@ -134,6 +134,7 @@ New-Item -ItemType Directory -Force (Join-Path $stage "opencode") | Out-Null
 $exeDst = Join-Path $stage "opencode\opencode.exe"
 $binarySource = "unknown"
 $expectedSha = $null
+$declaredSize = 0L
 
 if ($BinaryPath) {
   if (-not (Test-Path $BinaryPath)) { throw "BinaryPath not found: $BinaryPath" }
@@ -158,8 +159,9 @@ else {
     Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 900
   }
 
-  # Ask the API for the published digest; the asset is large so this is the only
-  # independent check that the download is intact.
+  # Ask the API for the published digest. This is the digest of the zip, so it is
+  # compared against the zip before extraction, not against the exe inside it:
+  # extracting rewrites the file and the exe has its own hash.
   try {
     $api = "https://api.github.com/repos/anomalyco/opencode/releases/tags/$Tag"
     $rel = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'opencode-setup' } -TimeoutSec 60
@@ -170,11 +172,25 @@ else {
     Write-Warn2 "could not read the published digest: $($_.Exception.Message)"
   }
 
+  if ($expectedSha) {
+    $zipSha = Get-Sha256 $zip
+    if ($zipSha -ne $expectedSha) {
+      throw "download sha256 mismatch: got $zipSha, release says $expectedSha"
+    }
+    Write-Ok "zip sha256 verified against the published digest"
+  }
+  else {
+    Write-Warn2 "no published digest available; the extracted binary size is the only check"
+  }
+
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
   try {
     $entry = $archive.Entries | Where-Object { $_.Name -eq 'opencode.exe' } | Select-Object -First 1
     if (-not $entry) { throw "opencode.exe not found inside $assetName" }
+    # The central directory carries the uncompressed size and CRC; both catch a
+    # truncated download that still happened to unzip.
+    $declaredSize = $entry.Length
     [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exeDst, $true)
   }
   finally { $archive.Dispose() }
@@ -185,10 +201,10 @@ else {
 
 $exeSize = (Get-Item $exeDst).Length
 if ($exeSize -lt 200MB) { throw "extracted binary is implausibly small ($exeSize bytes)" }
-$exeSha = Get-Sha256 $exeDst
-if ($expectedSha -and $exeSha -ne $expectedSha) {
-  throw "binary sha256 mismatch: got $exeSha, release says $expectedSha"
+if ($declaredSize -and $exeSize -ne $declaredSize) {
+  throw "extracted size $exeSize does not match the archive entry size $declaredSize"
 }
+$exeSha = Get-Sha256 $exeDst
 Write-Ok ("{0:N0} MB  sha256 {1}" -f ($exeSize / 1MB), $exeSha.Substring(0, 16))
 
 # ---------------------------------------------------------------- copy tree
