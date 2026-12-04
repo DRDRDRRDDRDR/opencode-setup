@@ -32,8 +32,14 @@ Write-Host "== opencode-setup ==" -ForegroundColor Cyan
 Write-Host "root:   $root"
 Write-Host "config: $ConfigDir"
 
-if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {
-  Write-Host "ERROR: Bun is required - https://bun.sh" -ForegroundColor Red
+# Bun is only needed to compile the plugins. A prebuilt bundle (one carrying
+# BUILD-INFO.json with requiresBun=false) already has dist/ and node_modules, and
+# install.ps1 passes -SkipBuild for it, so the check belongs inside the build
+# branch. Checking unconditionally made every offline install fail on a machine
+# without Bun, which is exactly the case the offline bundle exists for.
+if (-not $SkipBuild -and -not (Get-Command bun -ErrorAction SilentlyContinue)) {
+  Write-Host "ERROR: Bun is required to build the plugins - https://bun.sh" -ForegroundColor Red
+  Write-Host "       Use the prebuilt offline bundle, or pass -SkipBuild to deploy config only." -ForegroundColor Yellow
   exit 1
 }
 
