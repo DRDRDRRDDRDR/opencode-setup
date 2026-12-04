@@ -154,7 +154,8 @@ function Invoke-Download {
   param(
     [Parameter(Mandatory = $true)][string]$Url,
     [Parameter(Mandatory = $true)][string]$OutFile,
-    [switch]$ProbeSpeed
+    [switch]$ProbeSpeed,
+    [long]$ExpectedBytes = 0
   )
   $parent = Split-Path -Parent $OutFile
   if ($parent -and -not (Test-Path $parent)) {
@@ -196,45 +197,103 @@ function Invoke-Download {
     $routes = $routes | Sort-Object -Property Speed -Descending
   }
 
-  $lastError = $null
-  foreach ($route in $routes) {
-    if (Test-Path $OutFile) { Remove-Item $OutFile -Force -ErrorAction SilentlyContinue }
-    Write-Note "download via $($route.Name)"
+  function Test-Complete {
+    param([string]$Path, [long]$Bytes)
+    if (-not (Test-Path $Path)) { return $false }
+    $size = (Get-Item $Path).Length
+    if ($size -le 0) { return $false }
+    if ($Bytes -gt 0 -and $size -ne $Bytes) { return $false }
+    return $true
+  }
 
-    if ($script:Curl) {
-      $parts = @(
-        "-L", "--fail", "--silent", "--show-error",
-        # This curl build negotiates HTTP/2 over ALPN by default and some
-        # proxies/resolvers reset that handshake (curl 35). HTTP/1.1 is both
-        # reliable and faster on those routes.
-        "--http1.1",
-        "--retry", "3", "--retry-delay", "2", "--retry-all-errors",
-        "--connect-timeout", "20",
-        "-o", $OutFile
-      )
-      if ($route.Proxy) { $parts += @("--proxy", $route.Proxy) }
-      else { $parts += @("--noproxy", "*") }
-      $parts += $Url
-      $run = Invoke-Exe -Exe $script:Curl.Source -Arguments $parts
-      if ($run.ExitCode -eq 0 -and (Test-Path $OutFile) -and (Get-Item $OutFile).Length -gt 0) {
-        return
+  if (Test-Path $OutFile) { Remove-Item $OutFile -Force -ErrorAction SilentlyContinue }
+
+  # Resume-aware transfer. A 126 MB release asset on a consumer proxy routinely
+  # drops from 400 KB/s to 10 KB/s or resets mid-stream, so a single curl call is
+  # not enough: keep the partial file, abort a stalled transfer, switch route and
+  # continue with -C -. Keep going as long as bytes are still arriving; only stop
+  # when a handful of consecutive attempts make zero progress.
+  $lastError = $null
+  $stalls = 0
+  $maxStalls = 8
+  $maxAttempts = 400
+  $attempt = 0
+  while ($maxAttempts -gt 0) {
+    $maxAttempts--
+    $attempt++
+    $movedThisRound = $false
+
+    foreach ($route in $routes) {
+      $have = 0L
+      if (Test-Path $OutFile) { $have = (Get-Item $OutFile).Length }
+      if (Test-Complete -Path $OutFile -Bytes $ExpectedBytes) { return }
+
+      if ($ExpectedBytes -gt 0) {
+        Write-Note ("attempt {0} via {1} - {2:N1}/{3:N1} MB" -f $attempt, $route.Name, ($have / 1MB), ($ExpectedBytes / 1MB))
       }
-      $lastError = "curl exit $($run.ExitCode)"
+      else {
+        Write-Note ("attempt {0} via {1} - {2:N1} MB" -f $attempt, $route.Name, ($have / 1MB))
+      }
+
+      if ($script:Curl) {
+        $parts = @(
+          "-L", "--fail", "--silent", "--show-error",
+          # This curl build negotiates HTTP/2 over ALPN by default and some
+          # proxies/resolvers reset that handshake (curl 35). HTTP/1.1 is both
+          # reliable and faster on those routes.
+          "--http1.1",
+          "--connect-timeout", "20",
+          # A connection that drops below 20 KB/s for 30s counts as stalled:
+          # abort and resume instead of waiting 40 minutes for 10 KB/s.
+          "--speed-limit", "20000", "--speed-time", "30",
+          "-C", "-",
+          "-o", $OutFile
+        )
+        if ($route.Proxy) { $parts += @("--proxy", $route.Proxy) }
+        else { $parts += @("--noproxy", "*") }
+        $parts += $Url
+        $run = Invoke-Exe -Exe $script:Curl.Source -Arguments $parts
+
+        $now = 0L
+        if (Test-Path $OutFile) { $now = (Get-Item $OutFile).Length }
+        if ($now -gt $have) { $movedThisRound = $true }
+        if ($now -gt $ExpectedBytes -and $ExpectedBytes -gt 0) {
+          throw "downloaded file is larger than expected ($now > $ExpectedBytes)"
+        }
+
+        if ($run.ExitCode -eq 0 -and (Test-Complete -Path $OutFile -Bytes $ExpectedBytes)) { return }
+        # curl succeeded but the file is not complete yet (a chunked source):
+        # keep going without counting it as a failure.
+        if ($run.ExitCode -eq 0) { continue }
+        $lastError = "curl exit $($run.ExitCode)"
+      }
+      else {
+        try {
+          # curl is absent: Invoke-WebRequest has no resume, so restart each time.
+          $iwrArgs = @{ Uri = $Url; OutFile = $OutFile; UseBasicParsing = $true; TimeoutSec = 600 }
+          if ($route.Proxy) { $iwrArgs.Proxy = $route.Proxy }
+          Invoke-WebRequest @iwrArgs
+          if (Test-Complete -Path $OutFile -Bytes $ExpectedBytes) { return }
+          $lastError = "incomplete file"
+        }
+        catch {
+          $lastError = $_.Exception.Message
+        }
+      }
+    }
+
+    if ($movedThisRound) {
+      $stalls = 0
     }
     else {
-      try {
-        $iwrArgs = @{ Uri = $Url; OutFile = $OutFile; UseBasicParsing = $true; TimeoutSec = 600 }
-        if ($route.Proxy) { $iwrArgs.Proxy = $route.Proxy }
-        Invoke-WebRequest @iwrArgs
-        if ((Test-Path $OutFile) -and (Get-Item $OutFile).Length -gt 0) { return }
-        $lastError = "empty file"
-      }
-      catch {
-        $lastError = $_.Exception.Message
-      }
+      $stalls++
+      if ($stalls -ge $maxStalls) { break }
+      Start-Sleep -Seconds 2
     }
   }
-  throw "download failed ($lastError): $Url"
+
+  if (Test-Complete -Path $OutFile -Bytes $ExpectedBytes) { return }
+  throw "download failed after $attempt attempts ($lastError): $Url"
 }
 
 function Get-Text {
@@ -254,7 +313,7 @@ function Get-Sha256 {
   return (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
-function Resolve-ReleaseAssetUrl {
+function Resolve-ReleaseAsset {
   $api = "https://api.github.com/repos/$Repo/releases/tags/$Tag"
   try {
     $json = Get-Text -Url $api | ConvertFrom-Json
@@ -263,14 +322,18 @@ function Resolve-ReleaseAssetUrl {
     if ($asset) {
       $digest = $null
       if ($asset.digest -and $asset.digest -match '^sha256:(.+)$') { $digest = $Matches[1].ToLowerInvariant() }
-      return [pscustomobject]@{ Url = $asset.browser_download_url; Sha256 = $digest }
+      return [pscustomobject]@{
+        Url  = $asset.browser_download_url
+        Sha256 = $digest
+        Size = [long]$asset.size
+      }
     }
   }
   catch {
     Write-Note "release API unavailable ($($_.Exception.Message)); using the predictable asset URL"
   }
   $fallback = "https://github.com/$Repo/releases/download/$Tag/$($script:AssetName)"
-  return [pscustomobject]@{ Url = $fallback; Sha256 = $null }
+  return [pscustomobject]@{ Url = $fallback; Sha256 = $null; Size = 0 }
 }
 
 # ------------------------------------------------------------------- uninstall
@@ -445,12 +508,12 @@ try {
   }
 
   if ($needExe) {
-    $release = Resolve-ReleaseAssetUrl
+    $release = Resolve-ReleaseAsset
     $expected = if ($release.Sha256) { $release.Sha256 } else { $script:AssetSha256 }
     Write-Note "asset: $($release.Url)"
 
     $zip = Join-Path $work $script:AssetName
-    Invoke-Download -Url $release.Url -OutFile $zip -ProbeSpeed
+    Invoke-Download -Url $release.Url -OutFile $zip -ProbeSpeed -ExpectedBytes $release.Size
     $got = Get-Sha256 $zip
     Write-Note ("downloaded {0:N1} MB, sha256 {1}" -f ((Get-Item $zip).Length / 1MB), $got)
 
