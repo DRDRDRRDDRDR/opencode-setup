@@ -52,15 +52,44 @@
 
 ## 快速开始
 
-```powershell
-# 解压到任意目录
-powershell -ExecutionPolicy Bypass -File .\setup.ps1
+### 方式一：一行装完（推荐）
 
-# 启动
-.\opencode\opencode.exe
+```powershell
+irm https://raw.githubusercontent.com/DRDRDRRDDRDR/opencode-setup/main/install.ps1 -OutFile install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-需要 [Bun](https://bun.sh)（编译插件用）。
+`install.ps1` 会自动完成：拉取仓库源码 → 从 Release 下载便携版二进制（SHA-256 校验）
+→ 编译插件 → 写入配置和技能 → 建启动器与快捷方式。
+
+想装在别处：`-Dest D:\opencode`。想保留现有配置先试一下：
+`-ConfigDir $env:TEMP\oc-try`。
+
+### 方式二：仓库内双击
+
+```powershell
+git clone https://github.com/DRDRDRRDDRDR/opencode-setup.git
+cd opencode-setup
+.\install.cmd
+```
+
+`install.cmd` 就是双击入口，出错时窗口不会闪退。
+
+### 卸载
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
+```
+
+只删快捷方式和 PATH 项；配置目录和人格库会保留，不会悄悄删你的东西。
+
+### 装完启动
+
+```powershell
+.\opencode.cmd
+```
+
+只需要 [Bun](https://bun.sh)（编译插件用，缺了安装器会自己装）。
 
 详见 [DEPLOY.md](DEPLOY.md)。
 
@@ -117,6 +146,8 @@ RPC 请求。Desktop 关掉，工具就不可用。这是插件作者的设计�
 
 ```
 opencode-setup/
+├── install.ps1               一键安装器（自动下载源码与二进制）
+├── install.cmd               双击入口
 ├── opencode/
 │   └── opencode.exe          便携版二进制（Release 下载）
 ├── config/
@@ -126,7 +157,7 @@ opencode-setup/
 ├── purge/
 │   ├── agent-purge-v2.ts     人格注入插件
 │   └── personas/             22 个人格文件
-├── setup.ps1                 一键部署脚本
+├── setup.ps1                 底层部署脚本（把模板写进配置目录）
 ├── DEPLOY.md                 详细部署说明
 └── README.md
 ```

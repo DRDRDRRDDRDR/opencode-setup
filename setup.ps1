@@ -3,7 +3,7 @@
   Deploy opencode-setup to this machine.
 
 .DESCRIPTION
-  1. Replace <ROOT> / <HOME> placeholders in config/opencode.jsonc
+  1. Replace <ROOT> / <HOME> / <CONFIG> placeholders in config/opencode.jsonc
   2. Copy config and skills into ~/.config/opencode
   3. Run bun install + build for the local plugins
   4. Install agent-purge into its auto-discovered plugin dir
@@ -49,6 +49,7 @@ if (Test-Path $cfgDst) {
 
 $text = [System.IO.File]::ReadAllText($cfgSrc, [System.Text.Encoding]::UTF8)
 $text = $text.Replace("<ROOT>", $root.Replace("\", "/"))
+$text = $text.Replace("<CONFIG>", $ConfigDir.Replace("\", "/"))
 $text = $text.Replace("<HOME>", $env:USERPROFILE.Replace("\", "/"))
 [System.IO.File]::WriteAllText($cfgDst, $text, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "config written" -ForegroundColor Green

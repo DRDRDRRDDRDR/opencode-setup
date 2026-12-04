@@ -8,26 +8,55 @@
 
 ## 一键部署
 
+两种入口，效果一样：`install.ps1` 是完整安装器，`setup.ps1` 只做“把模板写进配置目录”这一步。
+
 ```powershell
-# 1. 解压到任意目录，例如 C:\opencode-setup
-# 2. 在解压目录运行：
-powershell -ExecutionPolicy Bypass -File .\setup.ps1
+# 推荐：独立运行，自动拉源码和二进制
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+
+# 仓库内双击
+.\install.cmd
 ```
 
-脚本会做五件事：
+### install.ps1 做了什么
 
-1. 把配置里的 `<ROOT>` 和 `<HOME>` 换成真实绝对路径
-2. 把 `config/opencode.jsonc` 复制到 `%USERPROFILE%\.config\opencode\`
-3. 把 `config/skills/` 复制过去
-4. 为五个本地插件执行 `bun install` 和 `bun run build`
-5. 安装 `agent-purge`（插件进配置目录，人格库进 `~/.agent-purge`），
-   并 npm 安装 `retc` 的依赖
+1. 判定运行位置：在仓库里就用当前目录；否则从 GitHub 下载源码包解压到安装目录
+2. 从 Release 下载 `opencode-portable-2.4.3-win-x64.zip`，用 release 公布的
+   SHA-256 校验后解出 `opencode\opencode.exe`
+3. 缺 Bun 时自动从 bun.sh 装（`-NoBun` 可禁用）
+4. 调用 `setup.ps1`：替换 `<ROOT>`/`<HOME>`、写配置、铺技能、编译 5 个本地插件、
+   装 `agent-purge` 与人格库、npm 装 `retc` 依赖
+5. 生成 `opencode.cmd` 启动器和桌面/开始菜单快捷方式
+6. 把安装目录加进用户 PATH（新终端才生效，`-NoPath` 可跳过）
 
-可选参数：
+安装目录会被写进配置里的绝对插件路径，**装完不要移动**。要换位置用
+`-Dest <新路径>` 重装。
+
+### 可选参数
 
 | 参数 | 作用 |
 |---|---|
-| `-SkipBuild` | 跳过插件编译（用于只更新配置） |
+| `-Dest <path>` | 安装目录，默认 `%LOCALAPPDATA%\opencode-setup`（仓库内运行时默认当前目录） |
+| `-Tag <tag>` | 二进制来自哪个 Release，默认 `v2.4.3` |
+| `-Branch <name>` | 独立运行时从哪个分支拉源码，默认 `main` |
+| `-ConfigDir <path>` | 配置目标目录，默认 `%USERPROFILE%\.config\opencode` |
+| `-SkipBuild` | 跳过插件编译（只更新配置时用） |
+| `-SkipPurge` | 不装 `agent-purge` 和人格库 |
+| `-SkipRetc` | 不装 `retc` |
+| `-SkipShortcut` | 不建快捷方式 |
+| `-NoPath` | 不改 PATH |
+| `-SkipVerify` | 跳过 SHA-256 校验（不建议） |
+| `-NoBun` | 不自动装 Bun，缺了直接报错 |
+| `-KeepSource` | 保留临时目录里的源码包，便于排查 |
+| `-Uninstall` | 删除快捷方式和 PATH 项（配置与人格库保留） |
+
+### setup.ps1 的参数
+
+`setup.ps1` 仍是底层脚本，可单独使用：
+
+| 参数 | 作用 |
+|---|---|
+| `-SkipBuild` | 跳过插件编译 |
 | `-SkipPurge` | 不安装 `agent-purge` 和人格库 |
 | `-SkipRetc` | 不安装 `retc` |
 | `-ConfigDir <path>` | 改配置目标目录（默认 `%USERPROFILE%\.config\opencode`） |
