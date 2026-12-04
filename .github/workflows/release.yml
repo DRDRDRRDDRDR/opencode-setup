@@ -276,13 +276,20 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          Write-Host "### Release ${{ steps.vars.outputs.tag }}" >> $env:GITHUB_STEP_SUMMARY
-          Write-Host "" >> $env:GITHUB_STEP_SUMMARY
-          Write-Host "Status: ${{ job.status }}" >> $env:GITHUB_STEP_SUMMARY
+          # Write-Host does not honour redirection the way a pipeline does, and a
+          # bare ">> $env:GITHUB_STEP_SUMMARY" fails when the variable is empty.
+          # Add-Content is the reliable form.
+          $summary = $env:GITHUB_STEP_SUMMARY
+          if (-not $summary) { Write-Host 'no step summary file'; exit 0 }
+
+          Add-Content -Path $summary -Value "### Release ${{ steps.vars.outputs.tag }}"
+          Add-Content -Path $summary -Value ""
+          Add-Content -Path $summary -Value "Status: ${{ job.status }}"
+
           $info = Get-ChildItem 'dist-bundle' -Filter 'BUILD-INFO.json' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($info) {
-            Write-Host "" >> $env:GITHUB_STEP_SUMMARY
-            Write-Host "```json" >> $env:GITHUB_STEP_SUMMARY
-            Get-Content $info.FullName >> $env:GITHUB_STEP_SUMMARY
-            Write-Host "```" >> $env:GITHUB_STEP_SUMMARY
+            Add-Content -Path $summary -Value ""
+            Add-Content -Path $summary -Value '```json'
+            Get-Content $info.FullName | Add-Content -Path $summary
+            Add-Content -Path $summary -Value '```'
           }

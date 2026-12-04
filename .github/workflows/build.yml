@@ -121,15 +121,20 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          Write-Host "### Build result" >> $env:GITHUB_STEP_SUMMARY
-          Write-Host "" >> $env:GITHUB_STEP_SUMMARY
-          Write-Host "Status: ${{ job.status }}" >> $env:GITHUB_STEP_SUMMARY
-          Write-Host "" >> $env:GITHUB_STEP_SUMMARY
+          # Write-Host does not honour redirection the way a pipeline does, and a
+          # bare ">> $env:GITHUB_STEP_SUMMARY" fails when the variable is empty.
+          $summary = $env:GITHUB_STEP_SUMMARY
+          if (-not $summary) { Write-Host 'no step summary file'; exit 0 }
+
+          Add-Content -Path $summary -Value "### Build result"
+          Add-Content -Path $summary -Value ""
+          Add-Content -Path $summary -Value "Status: ${{ job.status }}"
+          Add-Content -Path $summary -Value ""
           Get-ChildItem plugins -Directory | ForEach-Object {
             $dist = Join-Path $_.FullName 'dist'
             if (Test-Path $dist) {
               Get-ChildItem $dist -File | ForEach-Object {
-                Write-Host "- ``$($_.Directory.Parent.Name)/$($_.Name)`` — $($_.Length) bytes" >> $env:GITHUB_STEP_SUMMARY
+                Add-Content -Path $summary -Value "- ``$($_.Directory.Parent.Name)/$($_.Name)`` - $($_.Length) bytes"
               }
             }
           }
