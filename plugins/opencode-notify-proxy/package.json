@@ -1,0 +1,28 @@
+{
+  "name": "opencode-notify-proxy",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "description": "Route only the mobile notification relay through a proxy, leaving every other request direct",
+  "license": "MIT",
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target node --format esm --external @opencode/plugin --external undici",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.4.3",
+    "undici": "^8.14.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

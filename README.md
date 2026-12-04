@@ -10,7 +10,7 @@
 
 `opencode/opencode.exe`，266 MB 单文件，自带后台服务。不需要单独装 Node 或桌面 App。
 
-### 五个自研插件
+### 六个自研插件
 
 | 插件 | 作用 |
 |---|---|
@@ -19,6 +19,12 @@
 | `opencode-providers-hub` | 多账号模型聚合网关，一个 endpoint 聚合全部登录账号 |
 | `opencode-schema-sanitize` | 改写工具 schema 里的 `required: null`，兼容严格的 OpenAI 网关 |
 | `opencode-self-restart` | 重启后台服务并自动续跑当前会话 |
+| `opencode-notify-proxy` | 只给手机通知中继走代理，其余请求保持直连 |
+
+`opencode-notify-proxy` 值得单独说一句：手机通知的中继域名在部分网络下不可达，
+而给整个服务设 `HTTP_PROXY` 会把 hub 网关和所有 provider 一起绑到代理客户端上，
+代理一关全断。这个插件包装全局 `fetch`，只对中继 origin 注入代理，其它请求原样放行。
+Bun 下用官方的每请求 `proxy`，Node 下用 undici 自己的 `fetch` + `ProxyAgent`。
 
 ### 五个社区插件
 
@@ -160,8 +166,10 @@ opencode-setup/
 │   └── opencode.exe          便携版二进制（Release 下载）
 ├── config/
 │   ├── opencode.jsonc        配置模板（含 <ROOT>/<HOME>/<CONFIG> 占位符）
+│   ├── opencode-mem.jsonc    记忆插件配置
+│   ├── AGENTS.md             全局工作约定（脱敏版，由 instructions 加载）
 │   └── skills/               14 个技能
-├── plugins/                  6 个插件源码（5 自研 + retc）
+├── plugins/                  7 个插件源码（6 自研 + retc）
 ├── purge/
 │   ├── agent-purge-v2.ts     人格注入插件
 │   └── personas/             22 个人格文件
@@ -182,7 +190,7 @@ opencode-setup/
 两个工作流，职责分开：
 
 **`build.yml`** 在每次 push 和 PR 上跑。它从干净检出开始（没有 `node_modules`、
-没有 `dist`），用 `scripts/build-plugins.ps1` 把 6 个插件全部编译一遍，然后校验：
+没有 `dist`），用 `scripts/build-plugins.ps1` 把 7 个插件全部编译一遍，然后校验：
 每个插件的入口文件存在、GUI bundle 存在且体积合理、所有 `.ps1` 能解析、
 `config/opencode.jsonc` 能解析。这一步保证提交进仓库的东西真的能编译。
 
@@ -198,7 +206,7 @@ gh workflow run release.yml -f tag=v2.4.3 -f version=2.4.3
 
 ### 打包时为什么裁剪 node_modules
 
-`bun install` 会在每个插件目录里放约 200 MB 依赖，6 个插件合计 1.2 GB。其中绝大部分
+`bun install` 会在每个插件目录里放约 200 MB 依赖，7 个插件合计 1.4 GB。其中绝大部分
 （`effect`、`@opentelemetry`、`@redis`、`web-streams-polyfill` 等）是 `@opencode/plugin`
 自己的依赖，而 `opencode.exe` 里已经内置了它们——扫描二进制能看到 `@opencode/plugin`
 出现 125 次、`effect` 出现 3563 次，而 `@deepseek-ai/*` 和 `dsh-providers-hub` 一次都没有。

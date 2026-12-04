@@ -54,13 +54,33 @@ $text = $text.Replace("<HOME>", $env:USERPROFILE.Replace("\", "/"))
 [System.IO.File]::WriteAllText($cfgDst, $text, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "config written" -ForegroundColor Green
 
+# The instructions file referenced by "instructions" in opencode.jsonc, plus the
+# memory plugin's own config. Both are optional: a deployment without them still
+# works, it just has no global instructions and memory uses its defaults.
+foreach ($extra in @("AGENTS.md", "opencode-mem.jsonc")) {
+  $src = Join-Path $root "config\$extra"
+  if (-not (Test-Path $src)) {
+    Write-Host "skip $extra (absent)" -ForegroundColor DarkGray
+    continue
+  }
+  $dst = Join-Path $ConfigDir $extra
+  if (Test-Path $dst) {
+    $bak = "$dst.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+    Copy-Item $dst $bak
+    Write-Host "backup: $bak" -ForegroundColor Yellow
+  }
+  Copy-Item $src $dst -Force
+  Write-Host "wrote $extra" -ForegroundColor Green
+}
+
 if (-not $SkipBuild) {
   $plugins = @(
     "opencode-goal-tools",
     "opencode-mcp-connector",
     "opencode-providers-hub",
     "opencode-schema-sanitize",
-    "opencode-self-restart"
+    "opencode-self-restart",
+    "opencode-notify-proxy"
   )
   foreach ($p in $plugins) {
     $dir = Join-Path $root "plugins\$p"

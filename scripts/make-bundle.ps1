@@ -232,7 +232,10 @@ $runtimeRoots = @(
   "luma-mcp",
   "sharp",
   "react",
-  "react-dom"
+  "react-dom",
+  # opencode-notify-proxy uses undici's fetch + ProxyAgent for the per-request
+  # relay proxy. The host does not expose undici as a module, so it ships.
+  "undici"
 )
 
 # Packages the host binary already contains. Even if something in the graph asks

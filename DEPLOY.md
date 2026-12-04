@@ -25,10 +25,22 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
    跳过 Bun 与编译（离线包走这条路）
 3. 否则从 Release 下载 `opencode-portable-2.4.3-win-x64.zip`，用 SHA-256 校验后
    解出 `opencode\opencode.exe`
-4. 调用 `setup.ps1`：替换 `<ROOT>`/`<HOME>`/`<CONFIG>`、写配置、铺技能、编译插件、
-   装 `agent-purge` 与人格库
+4. 调用 `setup.ps1`：替换 `<ROOT>`/`<HOME>`/`<CONFIG>`、写配置、铺技能、
+   部署 `AGENTS.md` 与 `opencode-mem.jsonc`、编译插件、装 `agent-purge` 与人格库
 5. 生成 `opencode.cmd` 启动器和桌面/开始菜单快捷方式
 6. 把安装目录加进用户 PATH（新终端才生效，`-NoPath` 可跳过）
+
+### 配置文件说明
+
+`setup.ps1` 会往配置目录写三样东西：
+
+| 文件 | 作用 |
+|---|---|
+| `opencode.jsonc` | 主配置。占位符 `<ROOT>` 指向安装目录、`<CONFIG>` 指向配置目录、`<HOME>` 指向用户目录 |
+| `opencode-mem.jsonc` | 记忆插件的配置（存储位置、嵌入模型、自动捕获与 dreaming 等） |
+| `AGENTS.md` | 全局工作约定，由主配置的 `instructions` 加载，所有 agent 启动时都会读到 |
+
+这三个文件在覆盖前都会自动备份成 `*.bak-<时间戳>`，不会静默丢掉你已有的配置。
 
 安装目录会被写进配置里的绝对插件路径，**装完不要移动**。要换位置用
 `-Dest <新路径>` 重装。
@@ -69,10 +81,12 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```powershell
 # 配置
 Copy-Item .\config\opencode.jsonc "$env:USERPROFILE\.config\opencode\opencode.jsonc"
+Copy-Item .\config\opencode-mem.jsonc "$env:USERPROFILE\.config\opencode\opencode-mem.jsonc"
+Copy-Item .\config\AGENTS.md "$env:USERPROFILE\.config\opencode\AGENTS.md"
 Copy-Item .\config\skills\* "$env:USERPROFILE\.config\opencode\skills\" -Recurse
 
 # 本地插件（离线包已编译好，源码安装才需要这一步）
-foreach ($p in "opencode-goal-tools","opencode-mcp-connector","opencode-providers-hub","opencode-schema-sanitize","opencode-self-restart","retc") {
+foreach ($p in "opencode-goal-tools","opencode-mcp-connector","opencode-notify-proxy","opencode-providers-hub","opencode-schema-sanitize","opencode-self-restart","retc") {
   Push-Location ".\plugins\$p"
   bun install
   bun run build

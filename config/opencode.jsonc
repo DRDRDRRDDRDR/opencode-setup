@@ -1,15 +1,21 @@
 {
   "$schema": "https://opencode.ai/config.json",
 
+  // Global instructions. This file is deployed by setup.ps1 from the repository
+  // root; loading it here makes every agent pick it up without relying on the
+  // agent to discover it.
+  "instructions": ["<CONFIG>/AGENTS.md"],
+
   // ---------------------------------------------------------------
   // Plugins
-  // The four entries pointing at <ROOT>/plugins are rewritten to
-  // absolute paths by setup.ps1. Replace <ROOT> yourself if deploying
-  // by hand.
+  // The entries pointing at <ROOT>/plugins are rewritten to absolute
+  // paths by setup.ps1. Replace <ROOT> yourself if deploying by hand.
   // ---------------------------------------------------------------
   "plugins": [
-    // persistent memory
-    "opencode-mem@latest",
+    // persistent memory. Pinned, not @latest: autoUpdate on 2.45.0 hit Turso
+    // "File is locked by another process" repeatedly (253 times in one session)
+    // and the database became unreadable. Bump deliberately, not automatically.
+    "opencode-mem@2.45.0",
 
     // MCP connector marketplace (local build)
     "<ROOT>/plugins/opencode-mcp-connector",
@@ -36,9 +42,11 @@
     // poolUnitMinChars defaults to 8, which misses 3-character loops such as
     // "execute." repeating; measured, 2 is the smallest value that catches
     // them without false positives on normal prose.
+    // language: zh keeps the interrupt notice readable.
     {
       "package": "opencode-loop-recover",
       "options": {
+        "language": "zh",
         "thresholds": {
           "poolUnitMinChars": 2
         }
@@ -47,6 +55,18 @@
 
     // let the agent set its own goal, built on the native /goal engine
     "<ROOT>/plugins/opencode-goal-tools",
+
+    // Route ONLY the mobile notification relay through a proxy. The relay host
+    // is blocked on some networks, but setting HTTP_PROXY on the whole service
+    // also drags the hub gateway and every provider through the proxy client.
+    // This plugin wraps global fetch and only injects the proxy for the relay
+    // origin. Set "direct" (or an empty proxy) to disable it.
+    {
+      "package": "<ROOT>/plugins/opencode-notify-proxy",
+      "options": {
+        "proxy": "http://127.0.0.1:3067"
+      }
+    },
 
     // persona injection. The plugin file lives in <config>/plugins, which
     // OpenCode scans automatically; listing it here keeps load order explicit.
@@ -59,6 +79,71 @@
     // server side only relays through its RPC bridge.
     "opencode-board"
   ],
+
+  // ---------------------------------------------------------------
+  // Providers
+  // ---------------------------------------------------------------
+  "provider": {
+    // opencode-quota reads this to show usage for the deepseek account.
+    "deepseek": {}
+  },
+
+  "providers": {
+    // The built-in catalog advertises AgentRouter models this account is not
+    // provisioned for (claude-opus-5, glm-5.3, deepseek-v4-flash, gpt-5.6-sol).
+    // They all fail with "no available channel under group default". The live
+    // account returns exactly the two models defined below, so declare them and
+    // switch the unusable catalog rows off.
+    "agentrouter": {
+      "models": {
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          // The apex host agentrouter.org is DNS-poisoned on some networks (it
+          // resolves into unrelated ranges and fails TLS), while
+          // www.agentrouter.org resolves and answers reliably.
+          "package": "@opencode/ai/providers/openai-compatible",
+          "settings": {
+            "baseURL": "https://www.agentrouter.org/v1"
+          },
+          "compatibility": {
+            // This endpoint regularly ends a stream after the last content chunk
+            // without a finish_reason; accept it instead of retrying the request.
+            "requireFinishReason": false
+          },
+          "limit": {
+            "context": 1000000,
+            "output": 128000
+          }
+        },
+        "gpt-6.2-sol": {
+          "name": "GPT-6.2 Sol",
+          "package": "@opencode/ai/providers/openai-compatible/responses",
+          "settings": {
+            "baseURL": "https://www.agentrouter.org/v1"
+          },
+          "limit": {
+            "context": 1050000,
+            "output": 128000
+          }
+        },
+        "claude-opus-5": {
+          "disabled": true
+        },
+        "claude-opus-4-8": {
+          "disabled": true
+        },
+        "glm-5.3": {
+          "disabled": true
+        },
+        "deepseek-v4-flash": {
+          "disabled": true
+        },
+        "gpt-5.6-sol": {
+          "disabled": true
+        }
+      }
+    }
+  },
 
   // ---------------------------------------------------------------
   // MCP servers
@@ -92,6 +177,13 @@
           "Authorization": "Bearer {file:<HOME>/.config/opencode/secrets/gitee-token}"
         }
       }
+    }
+  },
+
+  // Session titles are generated by a cheap model rather than the chat model.
+  "agents": {
+    "title": {
+      "model": "opencode/deepseek-v4.1-flash-free"
     }
   }
 }
