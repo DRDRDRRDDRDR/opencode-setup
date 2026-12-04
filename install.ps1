@@ -650,14 +650,44 @@ try {
   }
 
   # ------------------------------------------------------------- prerequisites
+  # A bundle produced by scripts/make-bundle.ps1 ships compiled dist/ and the
+  # runtime deps already vendored, so it needs neither Bun nor npm. Detecting
+  # that here is what makes the offline zip a plain file copy instead of a build.
+  $prebuilt = $false
+  $buildInfo = Join-Path $Dest "BUILD-INFO.json"
+  if (Test-Path $buildInfo) {
+    try {
+      $info = Get-Content $buildInfo -Raw | ConvertFrom-Json
+      if ($info.requiresBun -eq $false) {
+        $prebuilt = $true
+        Write-Step "Prebuilt bundle"
+        Write-Ok ("version {0}, {1} plugin(s), binary {2}" -f $info.version, $info.pluginCount, $info.binary.source)
+        if ($info.binary.isUpstream -eq $false) {
+          Write-Warn2 "the bundled binary is not the upstream artifact"
+        }
+      }
+    }
+    catch {
+      Write-Note "BUILD-INFO.json unreadable ($($_.Exception.Message)), treating as a source tree"
+    }
+  }
+
+  if ($prebuilt) {
+    $SkipBuild = $true
+    Write-Note "plugin build skipped: dist and dependencies are already in the bundle"
+  }
+
   Write-Step "Prerequisites"
 
-  $bun = Get-Command bun -ErrorAction SilentlyContinue
-  if (-not $bun) {
-    $bunHome = Join-Path $env:USERPROFILE ".bun\bin\bun.exe"
-    if (Test-Path $bunHome) {
-      $env:PATH = (Split-Path $bunHome) + ";" + $env:PATH
-      $bun = Get-Command bun -ErrorAction SilentlyContinue
+  $bun = $null
+  if (-not $SkipBuild) {
+    $bun = Get-Command bun -ErrorAction SilentlyContinue
+    if (-not $bun) {
+      $bunHome = Join-Path $env:USERPROFILE ".bun\bin\bun.exe"
+      if (Test-Path $bunHome) {
+        $env:PATH = (Split-Path $bunHome) + ";" + $env:PATH
+        $bun = Get-Command bun -ErrorAction SilentlyContinue
+      }
     }
   }
   if (-not $bun -and -not $SkipBuild) {
@@ -679,10 +709,10 @@ try {
     $bunVersion = Invoke-Exe -Exe $bun.Source -Arguments @("--version")
     Write-Ok "bun $($bunVersion.StdOut)"
   }
-  elseif ($SkipBuild) { Write-Warn2 "bun missing, build skipped on request" }
+  elseif ($SkipBuild) { Write-Ok "no Bun needed (prebuilt or build skipped)" }
   else { throw "Bun installation failed - install it manually from https://bun.sh" }
 
-  if (-not $SkipRetc) {
+  if (-not $SkipRetc -and -not $prebuilt) {
     $npm = Get-Command npm -ErrorAction SilentlyContinue
     if ($npm) { Write-Ok "npm found for retc dependencies" }
     else {

@@ -1,0 +1,190 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Build every local plugin in this repository.
+
+.DESCRIPTION
+  One implementation of the build steps, used by install.ps1, by developers
+  locally, and by the GitHub Actions workflows. Keeping it in one place means
+  CI cannot drift from what a real install does.
+
+  For each plugin directory under plugins/:
+    - bun install   (skipped with -SkipInstall)
+    - bun run build (only when package.json defines a build script)
+
+  Then it verifies that every plugin's declared entry point actually exists on
+  disk. A plugin whose main points at dist/index.js but never gets built is the
+  exact failure this check exists to catch.
+
+.PARAMETER Root
+  Repository root. Defaults to the parent of this script.
+
+.PARAMETER SkipInstall
+  Skip bun install (use when node_modules is already populated, e.g. from a
+  prebuilt bundle).
+
+.PARAMETER RequireDist
+  Fail if a plugin declares a build script but produces no output. Default on in
+  CI; local runs tolerate missing dist only when -SkipBuild was requested.
+
+.PARAMETER SkipBuild
+  Skip bun run build entirely.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\scripts\build-plugins.ps1
+#>
+[CmdletBinding()]
+param(
+  [string]$Root,
+  [switch]$SkipInstall,
+  [switch]$SkipBuild,
+  [switch]$RequireDist
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+if (-not $Root) {
+  if ($PSScriptRoot) { $Root = Split-Path -Parent $PSScriptRoot }
+  else { $Root = (Get-Location).Path }
+}
+$Root = $Root.TrimEnd('\')
+
+function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
+function Write-Ok([string]$Text) { Write-Host "    ok   $Text" -ForegroundColor Green }
+function Write-Note([string]$Text) { Write-Host "    ..   $Text" -ForegroundColor DarkGray }
+function Write-Warn2([string]$Text) { Write-Host "    warn $Text" -ForegroundColor Yellow }
+
+# Native tools write warnings to stderr, and Windows PowerShell 5.1 turns any
+# stderr output into a terminating error under $ErrorActionPreference = "Stop".
+# Run them in a child process and read the exit code explicitly.
+function Invoke-Child {
+  param([string]$Command)
+  $previous = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    $output = & cmd /c "$Command 2>&1"
+    $code = $LASTEXITCODE
+    return [pscustomobject]@{
+      ExitCode = $code
+      Output   = ($output | Out-String).Trim()
+    }
+  }
+  finally {
+    $ErrorActionPreference = $previous
+  }
+}
+
+$pluginsDir = Join-Path $Root "plugins"
+if (-not (Test-Path $pluginsDir)) {
+  throw "plugins directory not found under $Root"
+}
+
+$bun = Get-Command bun -ErrorAction SilentlyContinue
+if (-not $bun) {
+  $bunHome = Join-Path $env:USERPROFILE ".bun\bin\bun.exe"
+  if (Test-Path $bunHome) {
+    $env:PATH = (Split-Path $bunHome) + ";" + $env:PATH
+    $bun = Get-Command bun -ErrorAction SilentlyContinue
+  }
+}
+if (-not $bun) {
+  throw "Bun is required to build the plugins - https://bun.sh"
+}
+
+$version = (Invoke-Child "bun --version").Output
+Write-Step "Bun $version"
+Write-Note "root: $Root"
+
+$failed = @()
+$built = @()
+$skipped = @()
+
+foreach ($dir in (Get-ChildItem $pluginsDir -Directory | Sort-Object Name)) {
+  $name = $dir.Name
+  $pkgFile = Join-Path $dir.FullName "package.json"
+  if (-not (Test-Path $pkgFile)) {
+    Write-Warn2 "$name has no package.json, skipped"
+    $skipped += $name
+    continue
+  }
+
+  $pkg = Get-Content $pkgFile -Raw | ConvertFrom-Json
+  Write-Step $name
+
+  if (-not $SkipInstall) {
+    Push-Location $dir.FullName
+    try {
+      $install = Invoke-Child "bun install --silent"
+      if ($install.ExitCode -ne 0) {
+        Write-Warn2 "bun install exited $($install.ExitCode)"
+        $install.Output -split "`r?`n" | Select-Object -Last 10 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+        $failed += "$name (install)"
+        continue
+      }
+      Write-Ok "deps installed"
+    }
+    finally {
+      Pop-Location
+    }
+  }
+  else {
+    Write-Note "install skipped"
+  }
+
+  if ($pkg.scripts -and $pkg.scripts.build -and -not $SkipBuild) {
+    Push-Location $dir.FullName
+    try {
+      $build = Invoke-Child "bun run build"
+      if ($build.ExitCode -ne 0) {
+        Write-Warn2 "bun run build exited $($build.ExitCode)"
+        $build.Output -split "`r?`n" | Select-Object -Last 12 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+        $failed += "$name (build)"
+        continue
+      }
+      Write-Ok "built"
+      $built += $name
+    }
+    finally {
+      Pop-Location
+    }
+  }
+  elseif ($pkg.scripts -and $pkg.scripts.build) {
+    Write-Note "build skipped"
+  }
+  else {
+    Write-Note "no build script (runs from source)"
+  }
+
+  # The entry point must resolve, whether it is dist/ or src/.
+  $entry = $pkg.main
+  if (-not $entry -and $pkg.exports -is [string]) { $entry = $pkg.exports }
+  if ($entry -is [string]) {
+    $entryPath = Join-Path $dir.FullName ($entry -replace '^\./', '')
+    if (-not (Test-Path $entryPath)) {
+      Write-Warn2 "entry point missing: $entry"
+      $failed += "$name (entry)"
+    }
+  }
+
+  # Declared GUI bundles must exist too, or the desktop app loads a dead path.
+  if ($pkg.exports -and $pkg.exports.'./gui-experimental') {
+    $gui = $pkg.exports.'./gui-experimental' -replace '^\./', ''
+    if (-not (Test-Path (Join-Path $dir.FullName $gui))) {
+      Write-Warn2 "gui bundle missing: $gui"
+      if ($RequireDist) { $failed += "$name (gui)" }
+    }
+  }
+}
+
+Write-Host ""
+if ($failed.Count -gt 0) {
+  Write-Host "FAILED:" -ForegroundColor Red
+  $failed | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+  exit 1
+}
+
+Write-Host "All plugins OK." -ForegroundColor Green
+Write-Host "  built:   $($built.Count) $($built -join ', ')"
+Write-Host "  skipped: $($skipped.Count)"
+exit 0

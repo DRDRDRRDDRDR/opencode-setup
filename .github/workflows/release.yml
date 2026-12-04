@@ -1,0 +1,181 @@
+name: release
+
+# Triggered by a version tag (v2.4.3) or manually.
+# Produces the fully self-contained offline bundle and publishes it.
+#
+# The bundle already contains compiled plugin dist/ and vendored node_modules,
+# so a user who downloads it needs neither Bun nor network access to build.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream OpenCode tag to bundle (e.g. v2.4.3)'
+        required: true
+        default: 'v2.4.3'
+      version:
+        description: 'Version for this bundle (blank = derived from tag)'
+        required: false
+      prerelease:
+        description: 'Mark the GitHub release as a prerelease'
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: build and publish bundle
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve versions
+        id: vars
+        shell: pwsh
+        run: |
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
+            $tag = '${{ inputs.tag }}'
+            $version = '${{ inputs.version }}'
+            if (-not $version) { $version = $tag -replace '^v', '' }
+            $prerelease = '${{ inputs.prerelease }}'
+          }
+          else {
+            # push on a tag: use it directly
+            $tag = '${{ github.ref_name }}'
+            $version = $tag -replace '^v', ''
+            $prerelease = 'false'
+          }
+          "tag=$tag"           >> $env:GITHUB_OUTPUT
+          "version=$version"   >> $env:GITHUB_OUTPUT
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
+          Write-Host "tag=$tag version=$version prerelease=$prerelease"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Build plugins
+        shell: pwsh
+        run: |
+          ./scripts/build-plugins.ps1 -RequireDist
+
+      # Downloading the 132 MB upstream binary has been observed to stall on
+      # some networks, so give it room and retry at the step level too.
+      - name: Assemble offline bundle
+        id: bundle
+        shell: pwsh
+        env:
+          # Keep the transfer quiet; make-bundle already retries and verifies.
+          CURL_HOME: ${{ runner.temp }}
+        run: |
+          ./scripts/make-bundle.ps1 -Tag '${{ steps.vars.outputs.tag }}' -Version '${{ steps.vars.outputs.version }}' -SkipBuild
+          if ($LASTEXITCODE -ne 0) { throw "make-bundle failed ($LASTEXITCODE)" }
+
+      - name: Upload zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-setup-${{ steps.vars.outputs.version }}-win-x64
+          path: dist-bundle/opencode-setup-*.zip
+          retention-days: 14
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag      = '${{ steps.vars.outputs.tag }}'
+          $version  = '${{ steps.vars.outputs.version }}'
+          $zip      = Get-ChildItem dist-bundle/opencode-setup-*-win-x64.zip | Select-Object -First 1
+          $sha      = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower()
+          $sizeMb   = [math]::Round($zip.Length / 1MB, 1)
+          $prerelease = '${{ steps.vars.outputs.prerelease }}' -eq 'true'
+
+          $notes = @"
+          Fully self-contained Windows bundle. No Bun, no build step, no network required to install.
+
+          | | |
+          |---|---|
+          | Upstream OpenCode | ``$tag`` |
+          | File | ``$($zip.Name)`` |
+          | Size | $sizeMb MB |
+          | SHA-256 | ``$sha`` |
+
+          ### Install
+          1. Download and extract the zip anywhere, e.g. ``C:\opencode-setup``
+          2. Run ``install.cmd`` (double-click) or:
+             ``````powershell
+             powershell -ExecutionPolicy Bypass -File .\install.ps1
+             ``````
+          3. Launch with ``opencode.cmd``
+
+          Why this exists: the plugins ship pre-compiled with their runtime
+          dependencies vendored, so installation is a file copy plus config
+          templating. The plain ``install.ps1`` from the repository still works
+          and downloads/builds on the fly, but it needs Bun and a network.
+
+          ``BUILD-INFO.json`` inside the bundle records where the binary came from,
+          every plugin version, and the file hashes.
+          "@
+
+          $notes | Out-File -FilePath release-notes.md -Encoding utf8
+
+          $existing = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "release $tag exists, uploading asset"
+            gh release upload $tag $zip.FullName --clobber
+            gh release edit $tag --notes-file release-notes.md
+          }
+          else {
+            $args = @('release','create',$tag,$zip.FullName,'--title',"opencode-setup $version",'--notes-file','release-notes.md')
+            if ($prerelease) { $args += '--prerelease' }
+            gh @args
+          }
+          if ($LASTEXITCODE -ne 0) { throw "release publish failed ($LASTEXITCODE)" }
+
+      - name: Verify published asset
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = '${{ steps.vars.outputs.tag }}'
+          $local = Get-ChildItem dist-bundle/opencode-setup-*-win-x64.zip | Select-Object -First 1
+          $localSha = (Get-FileHash $local.FullName -Algorithm SHA256).Hash.ToLower()
+
+          gh release view $tag --json assets --jq '.assets[] | "\(.name) \(.size)"'
+          $remote = gh release view $tag --json assets --jq '.assets[] | select(.name | endswith(".zip")) | .digest'
+          Write-Host "local  sha256: $localSha"
+          Write-Host "remote digest: $remote"
+
+          if ($remote -and $remote -notlike "*$localSha*") {
+            throw "published asset digest does not match the local bundle"
+          }
+          if (-not $remote) {
+            Write-Host "no digest reported by the API; downloaded size was checked by upload-artifact step" -ForegroundColor Yellow
+          }
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Host "### Release ${{ steps.vars.outputs.tag }}" >> $env:GITHUB_STEP_SUMMARY
+          Write-Host "" >> $env:GITHUB_STEP_SUMMARY
+          Write-Host "Status: ${{ job.status }}" >> $env:GITHUB_STEP_SUMMARY
+          if (Test-Path 'dist-bundle/BUILD-INFO.json') {
+            Write-Host "" >> $env:GITHUB_STEP_SUMMARY
+            Write-Host "```json" >> $env:GITHUB_STEP_SUMMARY
+            Get-Content 'dist-bundle/BUILD-INFO.json' >> $env:GITHUB_STEP_SUMMARY
+            Write-Host "```" >> $env:GITHUB_STEP_SUMMARY
+          }

@@ -8,24 +8,25 @@
 
 ## 一键部署
 
-两种入口，效果一样：`install.ps1` 是完整安装器，`setup.ps1` 只做“把模板写进配置目录”这一步。
+三种入口，按需要选：
 
 ```powershell
-# 推荐：独立运行，自动拉源码和二进制
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-
-# 仓库内双击
+# 推荐：下载 CI 产出的离线包，解压后运行（不需要 Bun，不需要联网）
 .\install.cmd
+
+# 独立运行：拉源码 + 下载二进制 + 现场编译（需要 Bun 和网络）
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 ### install.ps1 做了什么
 
 1. 判定运行位置：在仓库里就用当前目录；否则从 GitHub 下载源码包解压到安装目录
-2. 从 Release 下载 `opencode-portable-2.4.3-win-x64.zip`，用 release 公布的
-   SHA-256 校验后解出 `opencode\opencode.exe`
-3. 缺 Bun 时自动从 bun.sh 装（`-NoBun` 可禁用）
-4. 调用 `setup.ps1`：替换 `<ROOT>`/`<HOME>`、写配置、铺技能、编译 5 个本地插件、
-   装 `agent-purge` 与人格库、npm 装 `retc` 依赖
+2. 若目录里有 `BUILD-INFO.json` 且 `requiresBun: false`，判定为预打包产物，
+   跳过 Bun 与编译（离线包走这条路）
+3. 否则从 Release 下载 `opencode-portable-2.4.3-win-x64.zip`，用 SHA-256 校验后
+   解出 `opencode\opencode.exe`
+4. 调用 `setup.ps1`：替换 `<ROOT>`/`<HOME>`/`<CONFIG>`、写配置、铺技能、编译插件、
+   装 `agent-purge` 与人格库
 5. 生成 `opencode.cmd` 启动器和桌面/开始菜单快捷方式
 6. 把安装目录加进用户 PATH（新终端才生效，`-NoPath` 可跳过）
 
@@ -70,8 +71,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 Copy-Item .\config\opencode.jsonc "$env:USERPROFILE\.config\opencode\opencode.jsonc"
 Copy-Item .\config\skills\* "$env:USERPROFILE\.config\opencode\skills\" -Recurse
 
-# 本地插件
-foreach ($p in "opencode-goal-tools","opencode-mcp-connector","opencode-providers-hub","opencode-schema-sanitize","opencode-self-restart") {
+# 本地插件（离线包已编译好，源码安装才需要这一步）
+foreach ($p in "opencode-goal-tools","opencode-mcp-connector","opencode-providers-hub","opencode-schema-sanitize","opencode-self-restart","retc") {
   Push-Location ".\plugins\$p"
   bun install
   bun run build
@@ -84,16 +85,25 @@ New-Item -ItemType Directory -Force "$env:USERPROFILE\.agent-purge\personas" | O
 Copy-Item .\purge\personas\*.md "$env:USERPROFILE\.agent-purge\personas\" -Force
 Copy-Item .\purge\state.json "$env:USERPROFILE\.agent-purge\state.json" -Force
 
-# retc
-Copy-Item .\plugins\retc "$env:USERPROFILE\.config\opencode\plugins\retc" -Recurse
-Push-Location "$env:USERPROFILE\.config\opencode\plugins\retc"
-npm install
-Pop-Location
-
 # 替换路径占位符
 $cfg = "$env:USERPROFILE\.config\opencode\opencode.jsonc"
 (Get-Content $cfg -Raw) -replace '<ROOT>', (Get-Location).Path -replace '<HOME>', $env:USERPROFILE | Set-Content $cfg -Encoding UTF8
 ```
+
+## 从源码打包离线包
+
+```powershell
+# 编译插件 + 下载校验官方二进制 + 打 zip，约 40 秒
+powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.4.3
+
+# 用本地已有的 exe（例如打过补丁的版本）
+powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.4.3 -BinaryPath .\opencode\opencode.exe
+```
+
+产物在 `dist-bundle/`。`BUILD-INFO.json` 记录二进制来源、每个插件版本和
+`isUpstream` 标记——用 `-BinaryPath` 传入的包会被标成 `false`，使用者能分辨。
+
+打包最后会跑 `scripts/scan-imports.cjs`，任何解析不到的 import 都会让构建失败。
 
 ## 启动
 

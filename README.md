@@ -52,20 +52,28 @@
 
 ## 快速开始
 
-### 方式一：一行装完（推荐）
+### 方式一：下载离线包（推荐）
+
+到 [Releases](https://github.com/DRDRDRRDDRDR/opencode-setup/releases) 下载
+`opencode-setup-<版本>-win-x64.zip`，解压后运行：
+
+```powershell
+.\install.cmd
+```
+
+这个包由 CI 构建，插件已编译好、运行时依赖已随包携带。**不需要 Bun，不需要联网编译**，
+解压即可用。
+
+### 方式二：一行装完（需要 Bun 和网络）
 
 ```powershell
 irm https://raw.githubusercontent.com/DRDRDRRDDRDR/opencode-setup/main/install.ps1 -OutFile install.ps1
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-`install.ps1` 会自动完成：拉取仓库源码 → 从 Release 下载便携版二进制（SHA-256 校验）
-→ 编译插件 → 写入配置和技能 → 建启动器与快捷方式。
+`install.ps1` 会拉源码、下载便携版二进制（SHA-256 校验）、现场编译插件。
 
-想装在别处：`-Dest D:\opencode`。想保留现有配置先试一下：
-`-ConfigDir $env:TEMP\oc-try`。
-
-### 方式二：仓库内双击
+### 方式三：仓库内双击
 
 ```powershell
 git clone https://github.com/DRDRDRRDDRDR/opencode-setup.git
@@ -73,7 +81,7 @@ cd opencode-setup
 .\install.cmd
 ```
 
-`install.cmd` 就是双击入口，出错时窗口不会闪退。
+`install.cmd` 是双击入口，出错时窗口不会闪退。
 
 ### 卸载
 
@@ -151,16 +159,57 @@ opencode-setup/
 ├── opencode/
 │   └── opencode.exe          便携版二进制（Release 下载）
 ├── config/
-│   ├── opencode.jsonc        配置模板（含 <ROOT>/<HOME> 占位符）
+│   ├── opencode.jsonc        配置模板（含 <ROOT>/<HOME>/<CONFIG> 占位符）
 │   └── skills/               14 个技能
 ├── plugins/                  6 个插件源码（5 自研 + retc）
 ├── purge/
 │   ├── agent-purge-v2.ts     人格注入插件
 │   └── personas/             22 个人格文件
+├── scripts/
+│   ├── build-plugins.ps1     编译全部插件（本地与 CI 共用）
+│   ├── make-bundle.ps1       产出完整离线包
+│   └── scan-imports.cjs      校验依赖闭包，防止打包漏包
+├── .github/workflows/
+│   ├── build.yml             push/PR 时从零编译校验
+│   └── release.yml           打 tag 时产出离线包并发 Release
 ├── setup.ps1                 底层部署脚本（把模板写进配置目录）
 ├── DEPLOY.md                 详细部署说明
 └── README.md
 ```
+
+## CI 与发布
+
+两个工作流，职责分开：
+
+**`build.yml`** 在每次 push 和 PR 上跑。它从干净检出开始（没有 `node_modules`、
+没有 `dist`），用 `scripts/build-plugins.ps1` 把 6 个插件全部编译一遍，然后校验：
+每个插件的入口文件存在、GUI bundle 存在且体积合理、所有 `.ps1` 能解析、
+`config/opencode.jsonc` 能解析。这一步保证提交进仓库的东西真的能编译。
+
+**`release.yml`** 在打 `v*` tag（或手动触发）时跑。它编译插件、下载并校验官方
+`opencode-windows-x64.zip`、把编译产物和运行时依赖一起打成离线包，然后发到
+Release 并回验远端 digest 与本地 SHA-256 一致。
+
+手动触发时可以指定上游 tag 和版本号：
+
+```bash
+gh workflow run release.yml -f tag=v2.4.3 -f version=2.4.3
+```
+
+### 打包时为什么裁剪 node_modules
+
+`bun install` 会在每个插件目录里放约 200 MB 依赖，6 个插件合计 1.2 GB。其中绝大部分
+（`effect`、`@opentelemetry`、`@redis`、`web-streams-polyfill` 等）是 `@opencode/plugin`
+自己的依赖，而 `opencode.exe` 里已经内置了它们——扫描二进制能看到 `@opencode/plugin`
+出现 125 次、`effect` 出现 3563 次，而 `@deepseek-ai/*` 和 `dsh-providers-hub` 一次都没有。
+
+所以打包只保留宿主**没有**提供的那部分，并按 `dependencies` / `peerDependencies` /
+`optionalDependencies` 递归展开。裁剪后整包 165 MB，而不是 1.5 GB。
+
+`scripts/scan-imports.cjs` 是这道工序的安全网：它扫描包内所有 JS 的 bare import，
+凡是解析不到包的一律让构建失败。这个检查不是多余的——`dsh-credentials-local` 把
+`@deepseek-ai/dsh-atomic-write` 声明成 peer 依赖，只走 `dependencies` 会漏掉，
+装完启动才在用户日志里报 `Cannot find package`。
 
 ## 许可
 

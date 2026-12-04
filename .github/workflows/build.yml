@@ -1,0 +1,135 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build plugins
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Show toolchain versions
+        shell: pwsh
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          bun --version
+          node --version
+
+      # This is the real check. It runs the same script a local install runs, so
+      # CI cannot drift from what users actually execute. It starts from a clean
+      # checkout with no node_modules and no dist.
+      - name: Build every plugin from scratch
+        shell: pwsh
+        run: |
+          ./scripts/build-plugins.ps1 -RequireDist
+
+      - name: Verify declared entry points and GUI bundles exist
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $problems = @()
+          Get-ChildItem plugins -Directory | ForEach-Object {
+            $pkgFile = Join-Path $_.FullName 'package.json'
+            if (-not (Test-Path $pkgFile)) { return }
+            $pkg = Get-Content $pkgFile -Raw | ConvertFrom-Json
+
+            $entry = $pkg.main
+            if (-not $entry) { $entry = $pkg.exports }
+            if ($entry -is [string]) {
+              $p = Join-Path $_.FullName ($entry -replace '^\./', '')
+              if (-not (Test-Path $p)) { $problems += "$($_.Name): entry $entry missing" }
+            }
+
+            if ($pkg.exports -and $pkg.exports.'./gui-experimental') {
+              $g = $pkg.exports.'./gui-experimental' -replace '^\./', ''
+              $gp = Join-Path $_.FullName $g
+              if (-not (Test-Path $gp)) { $problems += "$($_.Name): gui $g missing" }
+              else {
+                $size = (Get-Item $gp).Length
+                if ($size -lt 1024) { $problems += "$($_.Name): gui bundle suspiciously small ($size bytes)" }
+                Write-Host ("  {0,-30} {1,-28} {2,10:N0} bytes" -f $_.Name, $g, $size)
+              }
+            }
+          }
+          if ($problems.Count -gt 0) {
+            $problems | ForEach-Object { Write-Host "FAIL $_" -ForegroundColor Red }
+            exit 1
+          }
+          Write-Host 'All entry points and GUI bundles present.' -ForegroundColor Green
+
+      - name: Verify PowerShell scripts parse
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = Get-ChildItem -Recurse -Filter *.ps1 | Where-Object { $_.FullName -notmatch '\\node_modules\\' }
+          $bad = 0
+          foreach ($f in $files) {
+            $errs = $null
+            $tokens = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errs) | Out-Null
+            if ($errs -and $errs.Count -gt 0) {
+              $bad++
+              Write-Host "PARSE FAIL $($f.Name)" -ForegroundColor Red
+              $errs | ForEach-Object { Write-Host "  $($_.Extent.StartLineNumber): $($_.Message)" }
+            }
+          }
+          if ($bad -gt 0) { exit 1 }
+          Write-Host "Parsed $($files.Count) script(s) cleanly." -ForegroundColor Green
+
+      - name: Verify config template JSONC parses
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $raw = [IO.File]::ReadAllText('config/opencode.jsonc', [Text.Encoding]::UTF8)
+          # strip line comments and trailing commas, the two JSONC extensions used
+          $json = [regex]::Replace($raw, '(?m)^\s*//.*$', '')
+          $json = [regex]::Replace($json, ',(\s*[}\]])', '$1')
+          try {
+            $cfg = $json | ConvertFrom-Json
+            Write-Host "config/opencode.jsonc parses, $($cfg.plugins.Count) plugin entries" -ForegroundColor Green
+          } catch {
+            Write-Host "FAIL: $($_.Exception.Message)" -ForegroundColor Red
+            exit 1
+          }
+          if ($cfg.plugins.Count -lt 10) {
+            Write-Host "FAIL: expected at least 10 plugin entries" -ForegroundColor Red
+            exit 1
+          }
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Host "### Build result" >> $env:GITHUB_STEP_SUMMARY
+          Write-Host "" >> $env:GITHUB_STEP_SUMMARY
+          Write-Host "Status: ${{ job.status }}" >> $env:GITHUB_STEP_SUMMARY
+          Write-Host "" >> $env:GITHUB_STEP_SUMMARY
+          Get-ChildItem plugins -Directory | ForEach-Object {
+            $dist = Join-Path $_.FullName 'dist'
+            if (Test-Path $dist) {
+              Get-ChildItem $dist -File | ForEach-Object {
+                Write-Host "- ``$($_.Directory.Parent.Name)/$($_.Name)`` — $($_.Length) bytes" >> $env:GITHUB_STEP_SUMMARY
+              }
+            }
+          }
