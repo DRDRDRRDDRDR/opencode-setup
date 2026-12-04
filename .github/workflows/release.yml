@@ -5,6 +5,10 @@ name: release
 #
 # The bundle already contains compiled plugin dist/ and vendored node_modules,
 # so a user who downloads it needs neither Bun nor network access to build.
+#
+# Publishing goes through the REST API rather than the gh CLI on purpose: gh is
+# present on GitHub-hosted runners today, but the API call has no such
+# dependency and gives the same result.
 
 on:
   push:
@@ -73,13 +77,10 @@ jobs:
           ./scripts/build-plugins.ps1 -RequireDist
 
       # Downloading the 132 MB upstream binary has been observed to stall on
-      # some networks, so give it room and retry at the step level too.
+      # some networks, so give it room; make-bundle retries and verifies itself.
       - name: Assemble offline bundle
         id: bundle
         shell: pwsh
-        env:
-          # Keep the transfer quiet; make-bundle already retries and verifies.
-          CURL_HOME: ${{ runner.temp }}
         run: |
           ./scripts/make-bundle.ps1 -Tag '${{ steps.vars.outputs.tag }}' -Version '${{ steps.vars.outputs.version }}' -SkipBuild
           if ($LASTEXITCODE -ne 0) { throw "make-bundle failed ($LASTEXITCODE)" }
@@ -95,15 +96,26 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          $tag      = '${{ steps.vars.outputs.tag }}'
-          $version  = '${{ steps.vars.outputs.version }}'
-          $zip      = Get-ChildItem dist-bundle/opencode-setup-*-win-x64.zip | Select-Object -First 1
-          $sha      = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower()
-          $sizeMb   = [math]::Round($zip.Length / 1MB, 1)
-          $prerelease = '${{ steps.vars.outputs.prerelease }}' -eq 'true'
+          $ErrorActionPreference = 'Stop'
+          $tag        = '${{ steps.vars.outputs.tag }}'
+          $version    = '${{ steps.vars.outputs.version }}'
+          $prerelease = ('${{ steps.vars.outputs.prerelease }}' -eq 'true')
 
-          $notes = @"
+          $zip    = Get-ChildItem dist-bundle/opencode-setup-*-win-x64.zip | Select-Object -First 1
+          $sha    = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower()
+          $sizeMb = [math]::Round($zip.Length / 1MB, 1)
+
+          $headers = @{
+            Authorization          = "Bearer $env:GH_TOKEN"
+            Accept                 = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+            'User-Agent'           = 'opencode-setup-ci'
+          }
+          $api = "https://api.github.com/repos/$env:GH_REPO"
+
+          $body = @"
           Fully self-contained Windows bundle. No Bun, no build step, no network required to install.
 
           | | |
@@ -130,41 +142,118 @@ jobs:
           every plugin version, and the file hashes.
           "@
 
-          $notes | Out-File -FilePath release-notes.md -Encoding utf8
+          # Create the release if it is missing, otherwise reuse it.
+          $release = $null
+          try {
+            $release = Invoke-RestMethod -Uri "$api/releases/tags/$tag" -Headers $headers -Method Get
+            Write-Host "release $tag already exists (id $($release.id))"
+          }
+          catch {
+            $status = $_.Exception.Response.StatusCode.value__
+            if ($status -ne 404) { throw }
+          }
 
-          $existing = gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "release $tag exists, uploading asset"
-            gh release upload $tag $zip.FullName --clobber
-            gh release edit $tag --notes-file release-notes.md
+          if (-not $release) {
+            $payload = @{
+              tag_name   = $tag
+              name       = "opencode-setup $version"
+              body       = $body
+              draft      = $false
+              prerelease = $prerelease
+            } | ConvertTo-Json
+            $release = Invoke-RestMethod -Uri "$api/releases" -Headers $headers -Method Post -Body $payload -ContentType 'application/json'
+            Write-Host "created release $tag (id $($release.id))"
           }
           else {
-            $args = @('release','create',$tag,$zip.FullName,'--title',"opencode-setup $version",'--notes-file','release-notes.md')
-            if ($prerelease) { $args += '--prerelease' }
-            gh @args
+            $patch = @{ body = $body } | ConvertTo-Json
+            $release = Invoke-RestMethod -Uri "$api/releases/$($release.id)" -Headers $headers -Method Patch -Body $patch -ContentType 'application/json'
+            Write-Host "updated release notes"
           }
-          if ($LASTEXITCODE -ne 0) { throw "release publish failed ($LASTEXITCODE)" }
+
+          # Replace any asset with the same name.
+          foreach ($a in @($release.assets)) {
+            if ($a.name -eq $zip.Name) {
+              Invoke-RestMethod -Uri "$api/releases/assets/$($a.id)" -Headers $headers -Method Delete
+              Write-Host "deleted previous asset $($a.name)"
+            }
+          }
+
+          $uploadBase = "https://uploads.github.com/repos/$env:GH_REPO/releases/$($release.id)/assets"
+          $uploadUrl  = "$uploadBase?name=$([uri]::EscapeDataString($zip.Name))"
+          $uploadHeaders = $headers.Clone()
+          $uploadHeaders['Content-Type'] = 'application/zip'
+
+          # Invoke-RestMethod -InFile buffers the whole 165 MB body in memory and
+          # has been unreliable for large uploads. Stream the file through
+          # HttpClient with a timeout that suits a slow runner uplink.
+          Write-Host "uploading $($zip.Name) ($sizeMb MB)"
+          Add-Type -AssemblyName System.Net.Http
+          $client = [System.Net.Http.HttpClient]::new()
+          $client.Timeout = [TimeSpan]::FromMinutes(30)
+          foreach ($k in $uploadHeaders.Keys) {
+            [void]$client.DefaultRequestHeaders.TryAddWithoutValidation($k, $uploadHeaders[$k])
+          }
+          $stream = [IO.File]::OpenRead($zip.FullName)
+          try {
+            $content = [System.Net.Http.StreamContent]::new($stream)
+            $content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/zip')
+            $response = $client.PostAsync($uploadUrl, $content).GetAwaiter().GetResult()
+            $text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            if (-not $response.IsSuccessStatusCode) {
+              throw "upload failed: HTTP $([int]$response.StatusCode) $text"
+            }
+            $asset = $text | ConvertFrom-Json
+          }
+          finally {
+            $stream.Dispose()
+            $client.Dispose()
+          }
+          Write-Host "uploaded, state=$($asset.state) size=$($asset.size)"
+
+          "asset_id=$($asset.id)"     >> $env:GITHUB_OUTPUT
+          "asset_name=$($asset.name)" >> $env:GITHUB_OUTPUT
 
       - name: Verify published asset
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          $tag = '${{ steps.vars.outputs.tag }}'
+          $ErrorActionPreference = 'Stop'
+          $tag   = '${{ steps.vars.outputs.tag }}'
           $local = Get-ChildItem dist-bundle/opencode-setup-*-win-x64.zip | Select-Object -First 1
           $localSha = (Get-FileHash $local.FullName -Algorithm SHA256).Hash.ToLower()
 
-          gh release view $tag --json assets --jq '.assets[] | "\(.name) \(.size)"'
-          $remote = gh release view $tag --json assets --jq '.assets[] | select(.name | endswith(".zip")) | .digest'
-          Write-Host "local  sha256: $localSha"
-          Write-Host "remote digest: $remote"
+          $headers = @{
+            Authorization          = "Bearer $env:GH_TOKEN"
+            Accept                 = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+            'User-Agent'           = 'opencode-setup-ci'
+          }
+          $api = "https://api.github.com/repos/$env:GH_REPO"
 
-          if ($remote -and $remote -notlike "*$localSha*") {
+          # The asset is processed asynchronously; poll until a digest shows up.
+          $digest = $null
+          for ($i = 1; $i -le 30; $i++) {
+            $rel = Invoke-RestMethod -Uri "$api/releases/tags/$tag" -Headers $headers -Method Get
+            $asset = $rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
+            if ($asset) {
+              Write-Host ("  attempt {0}: state={1} size={2} digest={3}" -f $i, $asset.state, $asset.size, $asset.digest)
+              if ($asset.digest) { $digest = $asset.digest; break }
+            }
+            Start-Sleep -Seconds 5
+          }
+
+          Write-Host "local  sha256: $localSha"
+          Write-Host "remote digest: $digest"
+
+          if (-not $digest) {
+            throw "the published asset never reported a digest"
+          }
+          if ($digest -notlike "*$localSha*") {
             throw "published asset digest does not match the local bundle"
           }
-          if (-not $remote) {
-            Write-Host "no digest reported by the API; downloaded size was checked by upload-artifact step" -ForegroundColor Yellow
-          }
+          Write-Host "digest verified" -ForegroundColor Green
 
       - name: Summary
         if: always()
@@ -173,9 +262,10 @@ jobs:
           Write-Host "### Release ${{ steps.vars.outputs.tag }}" >> $env:GITHUB_STEP_SUMMARY
           Write-Host "" >> $env:GITHUB_STEP_SUMMARY
           Write-Host "Status: ${{ job.status }}" >> $env:GITHUB_STEP_SUMMARY
-          if (Test-Path 'dist-bundle/BUILD-INFO.json') {
+          $info = Get-ChildItem 'dist-bundle' -Filter 'BUILD-INFO.json' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($info) {
             Write-Host "" >> $env:GITHUB_STEP_SUMMARY
             Write-Host "```json" >> $env:GITHUB_STEP_SUMMARY
-            Get-Content 'dist-bundle/BUILD-INFO.json' >> $env:GITHUB_STEP_SUMMARY
+            Get-Content $info.FullName >> $env:GITHUB_STEP_SUMMARY
             Write-Host "```" >> $env:GITHUB_STEP_SUMMARY
           }
