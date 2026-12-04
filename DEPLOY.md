@@ -23,12 +23,29 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 1. 判定运行位置：在仓库里就用当前目录；否则从 GitHub 下载源码包解压到安装目录
 2. 若目录里有 `BUILD-INFO.json` 且 `requiresBun: false`，判定为预打包产物，
    跳过 Bun 与编译（离线包走这条路）
-3. 否则从 Release 下载 `opencode-portable-2.4.3-win-x64.zip`，用 SHA-256 校验后
-   解出 `opencode\opencode.exe`
-4. 调用 `setup.ps1`：替换 `<ROOT>`/`<HOME>`/`<CONFIG>`、写配置、铺技能、
+3. 调用 `setup.ps1`：替换 `<ROOT>`/`<HOME>`/`<CONFIG>`、写配置、铺技能、
    部署 `AGENTS.md` 与 `opencode-mem.jsonc`、编译插件、装 `agent-purge` 与人格库
-5. 生成 `opencode.cmd` 启动器和桌面/开始菜单快捷方式
-6. 把安装目录加进用户 PATH（新终端才生效，`-NoPath` 可跳过）
+4. 运行包内的 OpenCode Desktop 安装器（NSIS，静默安装，按用户装，不需要管理员）
+
+包里只有 Desktop，不含命令行版。Desktop 自带同一个后台服务。
+
+### 重装已有版本
+
+检测到已安装的 Desktop 时会先问，不会静默覆盖：
+
+```
+Existing OpenCode Desktop detected
+  installed : 2.4.4
+  bundled   : 2.4.4
+
+Same version already installed. Reinstall it? [y/N]
+```
+
+- 同版本默认**保留**，直接回车即可
+- 选择重装后会再问「是否先卸载旧版」，默认卸载
+- 版本不同时问「是否先卸载旧版本，再装包内版本」，默认卸载
+
+无人值守用 `-ReinstallAction`：`ask` / `keep` / `replace` / `over`。
 
 ### 配置文件说明
 
@@ -50,18 +67,18 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 | 参数 | 作用 |
 |---|---|
 | `-Dest <path>` | 安装目录，默认 `%LOCALAPPDATA%\opencode-setup`（仓库内运行时默认当前目录） |
-| `-Tag <tag>` | 二进制来自哪个 Release，默认 `v2.4.3` |
+| `-Tag <tag>` | Desktop 安装器来自哪个 Release，默认 `v2.4.4` |
 | `-Branch <name>` | 独立运行时从哪个分支拉源码，默认 `main` |
 | `-ConfigDir <path>` | 配置目标目录，默认 `%USERPROFILE%\.config\opencode` |
 | `-SkipBuild` | 跳过插件编译（只更新配置时用） |
 | `-SkipPurge` | 不装 `agent-purge` 和人格库 |
 | `-SkipRetc` | 不装 `retc` |
-| `-SkipShortcut` | 不建快捷方式 |
-| `-NoPath` | 不改 PATH |
+| `-SkipDesktop` | 只部署配置，不装 Desktop |
+| `-ReinstallAction <ask\|keep\|replace\|over>` | 已有安装时的处理方式，默认 `ask` |
 | `-SkipVerify` | 跳过 SHA-256 校验（不建议） |
 | `-NoBun` | 不自动装 Bun，缺了直接报错 |
 | `-KeepSource` | 保留临时目录里的源码包，便于排查 |
-| `-Uninstall` | 删除快捷方式和 PATH 项（配置与人格库保留） |
+| `-Uninstall` | 调卸载器；加 `-PurgeData` 连数据一起删 |
 
 ### setup.ps1 的参数
 
@@ -107,25 +124,28 @@ $cfg = "$env:USERPROFILE\.config\opencode\opencode.jsonc"
 ## 从源码打包离线包
 
 ```powershell
-# 编译插件 + 下载校验官方二进制 + 打 zip，约 40 秒
-powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.4.3
+# 编译插件 + 下载校验官方 Desktop 安装器 + 打 zip，约 40 秒
+powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.4.4
 
-# 用本地已有的 exe（例如打过补丁的版本）
-powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.4.3 -BinaryPath .\opencode\opencode.exe
+# 用本地已有的安装器
+powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.4.4 -DesktopPath .\opencode-desktop-win-x64.exe
 ```
 
-产物在 `dist-bundle/`。`BUILD-INFO.json` 记录二进制来源、每个插件版本和
-`isUpstream` 标记——用 `-BinaryPath` 传入的包会被标成 `false`，使用者能分辨。
+产物在 `dist-bundle/`。`BUILD-INFO.json` 记录安装器来源、每个插件版本和
+`isUpstream` 标记——用 `-DesktopPath` 传入的包会被标成 `false`，使用者能分辨。
 
 打包最后会跑 `scripts/scan-imports.cjs`，任何解析不到的 import 都会让构建失败。
 
-## 启动
+大文件下载用 `scripts/pget.cjs`（分段并行）。GitHub 的 release CDN 对单连接限速，
+275 MB 的 Desktop 安装器单线程只有 10 KB/s 左右，并行 12 路一轮就能下完：
 
 ```powershell
-.\opencode\opencode.exe
+node .\scripts\pget.cjs <url> <输出路径> 12 http://127.0.0.1:3067
 ```
 
-便携版自带服务，不依赖桌面 App。
+## 启动
+
+从开始菜单或桌面快捷方式打开 **OpenCode Desktop**。安装器会自动建好。
 
 ## 三个需要桌面版的插件
 

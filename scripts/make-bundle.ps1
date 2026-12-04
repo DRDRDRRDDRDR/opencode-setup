@@ -9,46 +9,50 @@
   machine needs no Bun, no network access to build, and no build step at all.
 
   Contents:
-    opencode/opencode.exe            verified portable binary
+    opencode/opencode-desktop-setup.exe  official OpenCode Desktop installer
     config/opencode.jsonc            template with <ROOT>/<HOME>/<CONFIG> placeholders
+    config/opencode-mem.jsonc        memory plugin configuration
+    config/AGENTS.md                 global work conventions
     config/skills/                   the skill library
     plugins/*                        sources plus compiled dist plus node_modules
     purge/                           agent-purge plugin and persona library
     setup.ps1, install.ps1, ...      the installers themselves
+    uninstall.ps1, uninstall.cmd     the uninstaller
     BUILD-INFO.json                  provenance: versions, sizes, hashes
 
-  The binary is taken from the official upstream release by default and its
-  SHA-256 is checked against the digest the GitHub API reports. Pass
-  -BinaryPath to use a different build (for example a locally patched one) and
-  the bundle records that it is not the upstream artifact.
+  The Desktop installer is taken from the official upstream release by default
+  and its SHA-256 is checked against the digest the GitHub API reports. Pass
+  -DesktopPath to use a different build.
+
+  There is no CLI binary in the bundle: the Desktop app carries the same server,
+  and shipping both only made the download bigger.
 
 .PARAMETER OutDir
   Where to write the bundle. Defaults to <repo>/dist-bundle.
 
 .PARAMETER Version
   Version string for the file name and BUILD-INFO. Default: read from
-  -Tag (v2.4.3 -> 2.4.3), else "dev".
+  -Tag (v2.4.4 -> 2.4.4), else "dev".
 
 .PARAMETER Tag
-  Upstream OpenCode release tag to pull the binary from. Default v2.4.3.
+  Upstream OpenCode release tag to pull the Desktop installer from. Default v2.4.4.
 
-.PARAMETER BinaryPath
-  Use this opencode.exe instead of downloading. Skips the upstream download but
-  still records the hash.
+.PARAMETER DesktopPath
+  Use this opencode-desktop-win-x64.exe instead of downloading.
 
 .PARAMETER SkipBuild
   Do not run the plugin build (use when dist is already correct).
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.4.3
+  powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.4.4
 #>
 [CmdletBinding()]
 param(
   [string]$Root,
   [string]$OutDir,
   [string]$Version,
-  [string]$Tag = "v2.4.3",
-  [string]$BinaryPath,
+  [string]$Tag = "v2.4.4",
+  [string]$DesktopPath,
   [switch]$SkipBuild
 )
 
@@ -126,86 +130,72 @@ if ($missing.Count -gt 0) {
 Write-Ok "all plugin entry points present"
 
 # ---------------------------------------------------------------- binary
-Write-Step "Portable binary"
+# Only the Desktop app ships. The CLI was dropped on request: a bundle that
+# installs a terminal interface is not what a Desktop user expects, and the GUI
+# carries the same server underneath.
+Write-Step "Desktop installer"
 $stage = Join-Path $OutDir "opencode-setup-$Version-win-x64"
 if (Test-Path $OutDir) { Remove-Item $OutDir -Recurse -Force }
 New-Item -ItemType Directory -Force (Join-Path $stage "opencode") | Out-Null
 
-$exeDst = Join-Path $stage "opencode\opencode.exe"
+$desktopDst = Join-Path $stage "opencode\opencode-desktop-setup.exe"
 $binarySource = "unknown"
-$expectedSha = $null
-$declaredSize = 0L
+$desktopSha = $null
 
-if ($BinaryPath) {
-  if (-not (Test-Path $BinaryPath)) { throw "BinaryPath not found: $BinaryPath" }
-  Copy-Item $BinaryPath $exeDst -Force
-  $binarySource = "local:$BinaryPath"
-  Write-Note "using provided binary"
+if ($DesktopPath) {
+  if (-not (Test-Path $DesktopPath)) { throw "DesktopPath not found: $DesktopPath" }
+  Copy-Item $DesktopPath $desktopDst -Force
+  $binarySource = "local:$DesktopPath"
+  Write-Note "using provided desktop installer"
 }
 else {
-  # Official artifact. Its zip contains a single opencode.exe.
-  $assetName = "opencode-windows-x64.zip"
+  $assetName = "opencode-desktop-win-x64.exe"
   $url = "https://github.com/anomalyco/opencode/releases/download/$Tag/$assetName"
-  $zip = Join-Path ([IO.Path]::GetTempPath()) "$assetName.$Version.zip"
+  $tmp = Join-Path ([IO.Path]::GetTempPath()) "$assetName.$Version"
 
-  Write-Note "downloading $assetName ($Tag)"
-  $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
-  $ok = $false
-  if ($curl) {
-    $run = Invoke-Child "`"$($curl.Source)`" -L --fail --silent --show-error --http1.1 --retry 3 --retry-all-errors --connect-timeout 20 -o `"$zip`" `"$url`""
-    $ok = ($run.ExitCode -eq 0 -and (Test-Path $zip) -and (Get-Item $zip).Length -gt 100MB)
-  }
-  if (-not $ok) {
-    Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 900
-  }
-
-  # Ask the API for the published digest. This is the digest of the zip, so it is
-  # compared against the zip before extraction, not against the exe inside it:
-  # extracting rewrites the file and the exe has its own hash.
+  $expected = $null
   try {
     $api = "https://api.github.com/repos/anomalyco/opencode/releases/tags/$Tag"
     $rel = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'opencode-setup' } -TimeoutSec 60
     $asset = $rel.assets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1
-    if ($asset -and $asset.digest -match '^sha256:(.+)$') { $expectedSha = $Matches[1] }
+    if ($asset -and $asset.digest -match '^sha256:(.+)$') { $expected = $Matches[1] }
   }
   catch {
     Write-Warn2 "could not read the published digest: $($_.Exception.Message)"
   }
 
-  if ($expectedSha) {
-    $zipSha = Get-Sha256 $zip
-    if ($zipSha -ne $expectedSha) {
-      throw "download sha256 mismatch: got $zipSha, release says $expectedSha"
+  Write-Note "downloading $assetName ($Tag)"
+  $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+  $ok = $false
+  if ($curl) {
+    $run = Invoke-Child "`"$($curl.Source)`" -L --fail --silent --show-error --http1.1 --retry 3 --retry-all-errors --connect-timeout 20 -o `"$tmp`" `"$url`""
+    $ok = ($run.ExitCode -eq 0 -and (Test-Path $tmp) -and (Get-Item $tmp).Length -gt 200MB)
+  }
+  if (-not $ok) {
+    Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -TimeoutSec 1800
+  }
+
+  if ($expected) {
+    $got = Get-Sha256 $tmp
+    if ($got -ne $expected) {
+      throw "$assetName sha256 mismatch: got $got, release says $expected"
     }
-    Write-Ok "zip sha256 verified against the published digest"
+    Write-Ok "sha256 verified against the published digest"
   }
   else {
-    Write-Warn2 "no published digest available; the extracted binary size is the only check"
+    Write-Warn2 "no published digest; only the file size was checked"
   }
 
-  Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
-  try {
-    $entry = $archive.Entries | Where-Object { $_.Name -eq 'opencode.exe' } | Select-Object -First 1
-    if (-not $entry) { throw "opencode.exe not found inside $assetName" }
-    # The central directory carries the uncompressed size and CRC; both catch a
-    # truncated download that still happened to unzip.
-    $declaredSize = $entry.Length
-    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exeDst, $true)
-  }
-  finally { $archive.Dispose() }
-  Remove-Item $zip -Force -ErrorAction SilentlyContinue
+  Copy-Item $tmp $desktopDst -Force
+  Remove-Item $tmp -Force -ErrorAction SilentlyContinue
   $binarySource = "upstream:anomalyco/opencode@$Tag"
-  Write-Ok "extracted from the official release"
+  Write-Ok "fetched the official Desktop installer"
 }
 
-$exeSize = (Get-Item $exeDst).Length
-if ($exeSize -lt 200MB) { throw "extracted binary is implausibly small ($exeSize bytes)" }
-if ($declaredSize -and $exeSize -ne $declaredSize) {
-  throw "extracted size $exeSize does not match the archive entry size $declaredSize"
-}
-$exeSha = Get-Sha256 $exeDst
-Write-Ok ("{0:N0} MB  sha256 {1}" -f ($exeSize / 1MB), $exeSha.Substring(0, 16))
+$desktopSize = (Get-Item $desktopDst).Length
+if ($desktopSize -lt 200MB) { throw "desktop installer is implausibly small ($desktopSize bytes)" }
+$desktopSha = Get-Sha256 $desktopDst
+Write-Ok ("Desktop  {0:N0} MB  sha256 {1}" -f ($desktopSize / 1MB), $desktopSha.Substring(0, 16))
 
 # ---------------------------------------------------------------- copy tree
 Write-Step "Assembling bundle"
@@ -302,6 +292,7 @@ function Resolve-RuntimeClosure {
 $items = @(
   "config", "purge", "docs", "scripts",
   "setup.ps1", "install.ps1", "install.cmd",
+  "uninstall.ps1", "uninstall.cmd",
   "README.md", "DEPLOY.md", "THIRD-PARTY.md"
 )
 foreach ($item in $items) {
@@ -423,10 +414,15 @@ $builder = @{
     source   = $binarySource
     upstream = "https://github.com/anomalyco/opencode"
     tag      = $Tag
-    size     = $exeSize
-    sha256   = $exeSha
-    # recorded so a consumer can tell an official build from a patched one
     isUpstream = ($binarySource -like "upstream:*")
+    # Only the Desktop installer ships; there is no CLI in the bundle.
+    desktop = @{
+      path       = "opencode/opencode-desktop-setup.exe"
+      size       = $desktopSize
+      sha256     = $desktopSha
+      installer  = "nsis"
+      silentArgs = "/S"
+    }
   }
   plugins        = $pluginInfo
   pluginCount    = $pluginInfo.Count

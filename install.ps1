@@ -7,14 +7,13 @@
   Two modes, decided automatically:
 
   A) Run from inside a checkout of this repository
-     Installs in place: config, skills, plugin builds, agent-purge, retc,
-     portable binary, shortcuts.
+     Installs in place: config, skills, plugin builds, agent-purge, Desktop app.
 
   B) Run standalone (e.g. irm https://raw.githubusercontent.com/.../install.ps1 | iex)
      Downloads this repository's source tree into the destination first, then
      behaves like (A).
 
-  Either way the portable opencode.exe is fetched from the GitHub Release asset
+  Either way the OpenCode Desktop installer is fetched from the GitHub Release
   and verified by SHA-256 before use.
 
 .PARAMETER Dest
@@ -24,7 +23,7 @@
   move it afterwards.
 
 .PARAMETER Tag
-  Release tag to install the binary from. Default v2.4.3.
+  Release tag to install OpenCode Desktop from. Default v2.4.4.
 
 .PARAMETER Branch
   Branch the installer downloads its own source tree from when it is not run
@@ -44,23 +43,21 @@
 .PARAMETER SkipRetc
   Do not install the retc GUI plugin.
 
-.PARAMETER SkipShortcut
-  Do not create Desktop / Start Menu shortcuts.
-
-.PARAMETER NoPath
-  Do not add the install directory to the user PATH.
+.PARAMETER SkipDesktop
+  Do not install OpenCode Desktop (deploy config only).
 
 .PARAMETER SkipVerify
-  Skip SHA-256 verification of the downloaded binary. Not recommended.
+  Skip SHA-256 verification of the downloaded release assets. Not recommended.
 
 .PARAMETER NoBun
   Never install Bun automatically; fail instead if it is missing.
 
 .PARAMETER KeepSource
-  Keep the downloaded source tarball and the extracted release archive.
+  Keep the downloaded source tarball.
 
 .PARAMETER Uninstall
-  Remove shortcuts, the PATH entry and (optionally) the install directory.
+  Remove the Desktop app; add -PurgeData to also delete config and session data.
+  See uninstall.ps1 for details.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\install.ps1
@@ -75,18 +72,19 @@
 param(
   [string]$Dest,
   [string]$Repo = "DRDRDRRDDRDR/opencode-setup",
-  [string]$Tag = "v2.4.3",
+  [string]$Tag = "v2.4.4",
   [string]$Branch = "main",
   [string]$ConfigDir = "$env:USERPROFILE\.config\opencode",
   [switch]$SkipBuild,
   [switch]$SkipPurge,
   [switch]$SkipRetc,
-  [switch]$SkipShortcut,
-  [switch]$NoPath,
+  [switch]$SkipDesktop,
   [switch]$SkipVerify,
   [switch]$NoBun,
   [switch]$KeepSource,
-  [switch]$Uninstall
+  [switch]$Uninstall,
+  [switch]$PurgeData,
+  [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
@@ -95,10 +93,6 @@ $ProgressPreference = "SilentlyContinue"
 try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls11
 } catch { }
-
-$script:BinName = "opencode.exe"
-$script:AssetName = "opencode-portable-2.4.3-win-x64.zip"
-$script:AssetSha256 = "8d7aa236a6019465a173a6d0bb073f27fc605146a83fb9c4cc370efb19f55613"
 
 function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
 function Write-Ok([string]$Text) { Write-Host "    ok   $Text" -ForegroundColor Green }
@@ -513,33 +507,26 @@ function Get-Sha256 {
   return (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
-function Resolve-ReleaseAsset {
-  $api = "https://api.github.com/repos/$Repo/releases/tags/$Tag"
-  try {
-    $json = Get-Text -Url $api | ConvertFrom-Json
-    $asset = $json.assets | Where-Object { $_.name -eq $script:AssetName } | Select-Object -First 1
-    if (-not $asset) { $asset = $json.assets | Where-Object { $_.name -like "*win-x64.zip" } | Select-Object -First 1 }
-    if ($asset) {
-      $digest = $null
-      if ($asset.digest -and $asset.digest -match '^sha256:(.+)$') { $digest = $Matches[1].ToLowerInvariant() }
-      return [pscustomobject]@{
-        Url  = $asset.browser_download_url
-        Sha256 = $digest
-        Size = [long]$asset.size
-      }
-    }
-  }
-  catch {
-    Write-Note "release API unavailable ($($_.Exception.Message)); using the predictable asset URL"
-  }
-  $fallback = "https://github.com/$Repo/releases/download/$Tag/$($script:AssetName)"
-  return [pscustomobject]@{ Url = $fallback; Sha256 = $null; Size = 0 }
-}
+
 
 # ------------------------------------------------------------------- uninstall
 function Invoke-Uninstall {
   param([string]$Root)
   Write-Step "Uninstall"
+
+  # Delegate to uninstall.ps1 when it is available: it owns the registry lookup,
+  # the NSIS silent call and the data-purge confirmation. This used to remove
+  # shortcuts and a PATH entry that the bundle no longer creates.
+  $uninstaller = Join-Path $Root "uninstall.ps1"
+  if (Test-Path $uninstaller) {
+    $args = @("-NoProfile", "-NoLogo", "-ExecutionPolicy", "Bypass", "-File", $uninstaller)
+    if ($PurgeData) { $args += "-PurgeData" }
+    if ($Force) { $args += "-Force" }
+    & powershell @args
+    return
+  }
+
+  # Fallback for a directory that predates uninstall.ps1.
   $targets = @(
     (Join-Path ([Environment]::GetFolderPath("Desktop")) "OpenCode.lnk"),
     (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs\OpenCode.lnk")
@@ -547,21 +534,10 @@ function Invoke-Uninstall {
   foreach ($t in $targets) {
     if (Test-Path $t) { Remove-Item $t -Force; Write-Ok "removed $t" }
   }
-  $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-  if ($userPath -and $Root -and $userPath.Split(';') -contains $Root) {
-    $newPath = ($userPath.Split(';') | Where-Object { $_ -and $_ -ne $Root }) -join ';'
-    [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
-    Write-Ok "removed $Root from user PATH"
-  }
   Write-Host ""
   Write-Host "Config and persona data were left untouched:" -ForegroundColor Yellow
   Write-Host "  $ConfigDir"
   Write-Host "  $env:USERPROFILE\.agent-purge"
-  if ($Root -and (Test-Path $Root)) {
-    Write-Host ""
-    Write-Host "Delete the program directory yourself if you no longer need it:" -ForegroundColor Yellow
-    Write-Host "  Remove-Item -Recurse -Force `"$Root`""
-  }
 }
 
 # ============================================================ start of main flow
@@ -608,7 +584,7 @@ try {
     if ($Dest -ne $root) {
       # Install somewhere else: the checkout is used read-only as the template.
       New-Item -ItemType Directory -Force $Dest | Out-Null
-      foreach ($item in @("config", "plugins", "purge", "docs", "setup.ps1", "install.ps1", "install.cmd", "README.md", "DEPLOY.md", "THIRD-PARTY.md", ".gitignore")) {
+      foreach ($item in @("config", "plugins", "purge", "docs", "scripts", "setup.ps1", "install.ps1", "install.cmd", "uninstall.ps1", "uninstall.cmd", "README.md", "DEPLOY.md", "THIRD-PARTY.md", ".gitignore")) {
         $src = Join-Path $root $item
         if (Test-Path $src) {
           Copy-Item $src (Join-Path $Dest $item) -Recurse -Force
@@ -721,63 +697,12 @@ try {
     }
   }
 
-  # --------------------------------------------------------------- binary
-  Write-Step "Portable binary"
-  $exeDir = Join-Path $Dest "opencode"
-  $exePath = Join-Path $exeDir $script:BinName
-  $needExe = $true
-  if (Test-Path $exePath) {
-    $size = (Get-Item $exePath).Length
-    if ($size -gt 200MB) {
-      Write-Ok ("already present ({0:N0} MB)" -f ($size / 1MB))
-      $needExe = $false
-    }
-    else {
-      Write-Warn2 ("existing file is too small ({0:N0} MB), replacing" -f ($size / 1MB))
-    }
-  }
-
-  if ($needExe) {
-    $release = Resolve-ReleaseAsset
-    $expected = if ($release.Sha256) { $release.Sha256 } else { $script:AssetSha256 }
-    Write-Note "asset: $($release.Url)"
-
-    $zip = Join-Path $work $script:AssetName
-    Invoke-Download -Url $release.Url -OutFile $zip -ProbeSpeed -ExpectedBytes $release.Size
-    $got = Get-Sha256 $zip
-    Write-Note ("downloaded {0:N1} MB, sha256 {1}" -f ((Get-Item $zip).Length / 1MB), $got)
-
-    if (-not $SkipVerify) {
-      if ($got -ne $expected) {
-        Write-Bad "sha256 mismatch"
-        Write-Host "    expected $expected" -ForegroundColor Red
-        Write-Host "    got      $got" -ForegroundColor Red
-        throw "the downloaded archive does not match the published checksum"
-      }
-      Write-Ok "sha256 verified against the published digest"
-    }
-    else {
-      Write-Warn2 "checksum verification skipped on request"
-    }
-
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    New-Item -ItemType Directory -Force $exeDir | Out-Null
-    $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
-    try {
-      $entry = $archive.Entries | Where-Object { $_.Name -eq $script:BinName } | Select-Object -First 1
-      if (-not $entry) { throw "$($script:BinName) not found inside the archive" }
-      [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exePath, $true)
-    }
-    finally {
-      $archive.Dispose()
-    }
-    $finalSize = (Get-Item $exePath).Length
-    if ($finalSize -lt 200MB) { throw "extracted binary is implausibly small ($finalSize bytes)" }
-    Write-Ok ("extracted {0:N0} MB to {1}" -f ($finalSize / 1MB), $exePath)
-  }
-
-  # --------------------------------------------------------------- config + plugins
-  Write-Step "Config, skills and plugins"
+  # --------------------------------------------------------------- desktop app
+  # There is no portable CLI in this bundle any more. setup.ps1 runs the bundled
+  # OpenCode Desktop installer, which places the app under %LOCALAPPDATA% and
+  # creates its own Start Menu entry, so install.ps1 does not build a launcher or
+  # shortcuts of its own.
+  Write-Step "Config, skills and Desktop app"
   $setupScript = Join-Path $root "setup.ps1"
   if (-not (Test-Path $setupScript)) { throw "setup.ps1 missing at $root" }
 
@@ -788,6 +713,7 @@ try {
   if ($SkipBuild) { $setupArgs += "-SkipBuild" }
   if ($SkipPurge) { $setupArgs += "-SkipPurge" }
   if ($SkipRetc) { $setupArgs += "-SkipRetc" }
+  if ($SkipDesktop) { $setupArgs += "-SkipDesktop" }
 
   # Call powershell directly with an argument array; going through cmd would
   # require re-quoting every path that contains a space.
@@ -799,76 +725,28 @@ try {
   }
   Write-Ok "setup.ps1 finished"
 
-  # --------------------------------------------------------------- launcher
-  Write-Step "Launcher"
-  $cmdPath = Join-Path $Dest "opencode.cmd"
-  $cmdBody = "@echo off`r`n`"%~dp0opencode\opencode.exe`" %*`r`n"
-  [IO.File]::WriteAllText($cmdPath, $cmdBody, (New-Object System.Text.ASCIIEncoding))
-  Write-Ok "wrote $cmdPath"
-
-  $readmePath = Join-Path $Dest "LAUNCH.txt"
+  $readmePath = Join-Path $Dest "README-FIRST.txt"
   $launchText = @"
 opencode-setup
+==============
 
-Start:      opencode.cmd
-Binary:     opencode\opencode.exe
-Config:     $ConfigDir\opencode.jsonc
-Personas:   $env:USERPROFILE\.agent-purge
+Start:    OpenCode Desktop (Start Menu, or the desktop shortcut the installer creates)
+Config:   $ConfigDir\opencode.jsonc
+Personas: $env:USERPROFILE\.agent-purge
 
-The install directory is pinned inside the config file. Do not move it.
-To install somewhere else, rerun install.ps1 with -Dest <path>.
+Uninstall:  run uninstall.cmd in this folder
+            add -PurgeData to also delete config and session data
+
+The config pins this install directory in its plugin paths. Do not move it.
 "@
   [IO.File]::WriteAllText($readmePath, $launchText, (New-Object System.Text.UTF8Encoding($false)))
-
-  # --------------------------------------------------------------- shortcuts
-  if (-not $SkipShortcut) {
-    Write-Step "Shortcuts"
-    $shell = New-Object -ComObject WScript.Shell
-    $targets = @(
-      @{ Path = (Join-Path ([Environment]::GetFolderPath("Desktop")) "OpenCode.lnk"); Label = "Desktop" },
-      @{ Path = (Join-Path (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs") "OpenCode.lnk"); Label = "Start Menu" }
-    )
-    foreach ($t in $targets) {
-      try {
-        $parent = Split-Path -Parent $t.Path
-        if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force $parent | Out-Null }
-        $lnk = $shell.CreateShortcut($t.Path)
-        $lnk.TargetPath = $exePath
-        $lnk.WorkingDirectory = $exeDir
-        $lnk.IconLocation = "$exePath,0"
-        $lnk.Description = "OpenCode portable (opencode-setup)"
-        $lnk.Save()
-        Write-Ok "$($t.Label): $($t.Path)"
-      }
-      catch {
-        Write-Warn2 "$($t.Label) shortcut failed: $($_.Exception.Message)"
-      }
-    }
-  }
-
-  # --------------------------------------------------------------- PATH
-  if (-not $NoPath) {
-    Write-Step "PATH"
-    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    if (-not $userPath) { $userPath = "" }
-    $entries = $userPath.Split(';') | Where-Object { $_ }
-    if ($entries -contains $Dest) {
-      Write-Ok "already on the user PATH"
-    }
-    else {
-      $newPath = (($entries + $Dest) -join ';')
-      [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
-      $env:PATH = $env:PATH + ";" + $Dest
-      Write-Ok "added to the user PATH (new terminals only)"
-    }
-  }
+  Write-Ok "wrote $readmePath"
 
   # --------------------------------------------------------------- summary
   Write-Host ""
   Write-Host "  Installed" -ForegroundColor Green
   Write-Host "  ---------" -ForegroundColor Green
-  Write-Host "  start:   `"$cmdPath`""
-  Write-Host "  binary:  $exePath"
+  Write-Host "  app:     OpenCode Desktop"
   Write-Host "  config:  $ConfigDir\opencode.jsonc"
   Write-Host ""
   if (-not $SkipRetc -and -not (Test-Path (Join-Path $ConfigDir "plugins\retc\node_modules"))) {
@@ -876,8 +754,7 @@ To install somewhere else, rerun install.ps1 with -Dest <path>.
     Write-Host "  $ConfigDir\plugins\retc" -ForegroundColor Yellow
     Write-Host ""
   }
-  Write-Host "  First run: open the config and connect a model provider," -ForegroundColor Yellow
-  Write-Host "  or use /connect inside OpenCode." -ForegroundColor Yellow
+  Write-Host "  First run: open OpenCode Desktop and connect a model provider." -ForegroundColor Yellow
   Write-Host ""
 }
 finally {

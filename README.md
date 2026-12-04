@@ -1,14 +1,16 @@
 # opencode-setup
 
-一套可直接运行的 OpenCode 环境，含便携版二进制、五个自研插件、十四个技能和一份调好的配置。
+一套可直接运行的 OpenCode Desktop 环境，含 Desktop 应用安装器、六个自研插件、十四个技能和一份调好的配置。
 
-比桌面版省心：解压即用，不改注册表，不依赖 `%APPDATA%\ai.opencode.desktop`。
+整包离线自包含：插件已编译、依赖已随包携带，安装时不需要 Bun、不需要联网构建。
 
 ## 装了什么
 
-### 便携版 OpenCode 2.4.3
+### OpenCode Desktop
 
-`opencode/opencode.exe`，266 MB 单文件，自带后台服务。不需要单独装 Node 或桌面 App。
+`opencode/opencode-desktop-setup.exe`，官方 Windows 安装器，装好后从开始菜单或桌面快捷方式启动。
+
+包里**不含**命令行版。Desktop 自带同一个后台服务，另装 CLI 只会让包变大。
 
 ### 六个自研插件
 
@@ -77,7 +79,7 @@ irm https://raw.githubusercontent.com/DRDRDRRDDRDR/opencode-setup/main/install.p
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-`install.ps1` 会拉源码、下载便携版二进制（SHA-256 校验）、现场编译插件。
+`install.ps1` 会拉源码、下载 Desktop 安装器（SHA-256 校验）、现场编译插件。
 
 ### 方式三：仓库内双击
 
@@ -89,21 +91,42 @@ cd opencode-setup
 
 `install.cmd` 是双击入口，出错时窗口不会闪退。
 
+### 重装已有版本
+
+如果检测到已安装的 OpenCode Desktop，安装器会停下来问你：
+
+```
+Existing OpenCode Desktop detected
+  installed : 2.4.4
+  bundled   : 2.4.4
+
+Same version already installed. Reinstall it? [y/N]
+```
+
+- 同版本时默认**不重装**，直接回车即可保留现有安装
+- 选择重装后会继续问「是否先卸载旧版」，默认卸载
+- 版本不同时直接问「是否先卸载旧版本，再装包内版本」，默认卸载
+
+无人值守可以用 `-ReinstallAction`：`ask`（默认）/ `keep` / `replace` / `over`。
+
 ### 卸载
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
+.\uninstall.cmd
 ```
 
-只删快捷方式和 PATH 项；配置目录和人格库会保留，不会悄悄删你的东西。
+双击 `uninstall.cmd` 也可以。默认只卸载 OpenCode Desktop 应用，**保留**配置、会话、记忆和人格库。
+要连数据一起删：
+
+```powershell
+.\uninstall.cmd -PurgeData
+```
+
+会先把要删的目录列出来，输入 `YES` 才动手。
 
 ### 装完启动
 
-```powershell
-.\opencode.cmd
-```
-
-只需要 [Bun](https://bun.sh)（编译插件用，缺了安装器会自己装）。
+从开始菜单或桌面快捷方式打开 **OpenCode Desktop**。安装器会自动建好。
 
 详见 [DEPLOY.md](DEPLOY.md)。
 

@@ -4,16 +4,27 @@
 
 .DESCRIPTION
   1. Replace <ROOT> / <HOME> / <CONFIG> placeholders in config/opencode.jsonc
-  2. Copy config and skills into ~/.config/opencode
-  3. Run bun install + build for the local plugins
+  2. Copy config, skills, AGENTS.md and opencode-mem.jsonc into ~/.config/opencode
+  3. Run bun install + build for the local plugins (skipped for prebuilt bundles)
   4. Install agent-purge into its auto-discovered plugin dir
   5. Seed the persona library at ~/.agent-purge
+  6. Install OpenCode Desktop silently when the bundle ships its installer
 
 .PARAMETER SkipPurge
   Do not install agent-purge or its persona library.
 
 .PARAMETER SkipRetc
   Do not install the retc reasoning-translator GUI plugin.
+
+.PARAMETER SkipDesktop
+  Do not run the bundled OpenCode Desktop installer.
+
+.PARAMETER ReinstallAction
+  What to do when an existing Desktop install is detected, without prompting:
+    ask     prompt (default, interactive)
+    keep    keep the installed copy, do not install
+    replace uninstall the old one, then install the bundled version
+    over    install over the existing copy without uninstalling
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\setup.ps1
@@ -22,11 +33,26 @@ param(
   [switch]$SkipBuild,
   [switch]$SkipPurge,
   [switch]$SkipRetc,
+  [switch]$SkipDesktop,
+  [ValidateSet("ask", "keep", "replace", "over")]
+  [string]$ReinstallAction = "ask",
   [string]$ConfigDir = "$env:USERPROFILE\.config\opencode"
 )
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
+
+# Version comes from the bundle metadata when present, so the Desktop installer
+# can tell whether the same version is already on the machine.
+$Version = "unknown"
+$buildInfoPath = Join-Path $root "BUILD-INFO.json"
+if (Test-Path $buildInfoPath) {
+  try {
+    $info = Get-Content $buildInfoPath -Raw | ConvertFrom-Json
+    if ($info.version) { $Version = $info.version }
+  }
+  catch { }
+}
 
 Write-Host "== opencode-setup ==" -ForegroundColor Cyan
 Write-Host "root:   $root"
@@ -195,6 +221,168 @@ if (-not $SkipRetc) {
   }
 }
 
+# ------------------------------------------------------------- Desktop app
+# Only the Desktop app ships. It is an NSIS installer that installs per-user, so
+# no elevation is needed.
+function Split-CommandLine([string]$CommandLine) {
+  if (-not $CommandLine) { return $null }
+  if ($CommandLine.StartsWith('"')) {
+    $close = $CommandLine.IndexOf('"', 1)
+    if ($close -gt 0) {
+      return [pscustomobject]@{
+        Exe  = $CommandLine.Substring(1, $close - 1)
+        Args = $CommandLine.Substring($close + 1).Trim()
+      }
+    }
+  }
+  $space = $CommandLine.IndexOf(' ')
+  if ($space -gt 0) {
+    return [pscustomobject]@{
+      Exe  = $CommandLine.Substring(0, $space)
+      Args = $CommandLine.Substring($space + 1).Trim()
+    }
+  }
+  return [pscustomobject]@{ Exe = $CommandLine; Args = "" }
+}
+
+function Uninstall-OpenCodeDesktop([pscustomobject]$App) {
+  $cmdline = if ($App.Quiet) { $App.Quiet } else { $App.Uninstall }
+  if (-not $cmdline) {
+    Write-Host "  no uninstall command recorded; will install over it" -ForegroundColor Yellow
+    return $false
+  }
+  $cmd = Split-CommandLine $cmdline
+  if (-not (Test-Path $cmd.Exe)) {
+    Write-Host "  recorded uninstaller not found; will install over it" -ForegroundColor Yellow
+    return $false
+  }
+  $unArgs = @()
+  if ($cmd.Args) { $unArgs = $cmd.Args -split '\s+' }
+  if ($unArgs -notcontains "/S") { $unArgs += "/S" }
+
+  Write-Host "  uninstalling $($App.Version) ..." -ForegroundColor Cyan
+  $p = Start-Process -FilePath $cmd.Exe -ArgumentList $unArgs -Wait -PassThru
+  Write-Host "  uninstaller exited $($p.ExitCode)" -ForegroundColor DarkGray
+  # NSIS removes its own files from a helper process, so wait for the exe to go.
+  $exePath = Join-Path $env:LOCALAPPDATA "Programs\ai.opencode.desktop\OpenCode.exe"
+  for ($i = 0; $i -lt 20; $i++) {
+    if (-not (Test-Path $exePath)) { break }
+    Start-Sleep -Milliseconds 500
+  }
+  return $true
+}
+
+function Get-InstalledDesktop {
+  $keys = @(
+    "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+    "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+    "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+  )
+  foreach ($key in $keys) {
+    $found = Get-ItemProperty $key -ErrorAction SilentlyContinue |
+      Where-Object { $_.DisplayName -like "OpenCode*" } |
+      Select-Object -First 1
+    if ($found) {
+      return [pscustomobject]@{
+        Name      = $found.DisplayName
+        Version   = $found.DisplayVersion
+        Quiet     = $found.QuietUninstallString
+        Uninstall = $found.UninstallString
+      }
+    }
+  }
+  $guessExe = Join-Path $env:LOCALAPPDATA "Programs\ai.opencode.desktop\OpenCode.exe"
+  if (Test-Path $guessExe) {
+    return [pscustomobject]@{
+      Name      = "OpenCode Desktop"
+      Version   = (Get-Item $guessExe).VersionInfo.FileVersion
+      Quiet     = $null
+      Uninstall = $null
+    }
+  }
+  return $null
+}
+
+if (-not $SkipDesktop) {
+  $desktopSetup = Join-Path $root "opencode\opencode-desktop-setup.exe"
+  if (-not (Test-Path $desktopSetup)) {
+    Write-Host "no desktop installer in this bundle" -ForegroundColor Yellow
+  }
+  else {
+    # What version is actually inside this bundle, read from the installer's own
+    # version resource rather than from BUILD-INFO. A bundle whose metadata says
+    # one version but whose installer is another would otherwise compare wrong
+    # and skip a needed install.
+    $bundleVersion = $Version
+    try {
+      $iv = (Get-Item $desktopSetup).VersionInfo.FileVersion
+      if ($iv) { $bundleVersion = $iv }
+    }
+    catch { }
+
+    $existing = Get-InstalledDesktop
+    $runInstaller = $true
+
+    if ($existing) {
+      Write-Host ""
+      Write-Host "  Existing OpenCode Desktop detected" -ForegroundColor Yellow
+      Write-Host "    installed : $($existing.Version)"
+      Write-Host "    bundled   : $bundleVersion"
+      Write-Host ""
+
+      $same = ($existing.Version -eq $bundleVersion)
+      $action = $ReinstallAction
+
+      if ($action -eq "ask") {
+        if ($same) {
+          $answer = Read-Host "  Same version already installed. Reinstall it? [y/N]"
+          if ($answer -notmatch '^(y|yes)$') {
+            $action = "keep"
+          }
+          else {
+            $answer2 = Read-Host "  Uninstall $($existing.Version) first? [Y/n]"
+            $action = if ($answer2 -match '^(n|no)$') { "over" } else { "replace" }
+          }
+        }
+        else {
+          $answer = Read-Host "  Uninstall $($existing.Version) before installing $bundleVersion? [Y/n]"
+          $action = if ($answer -match '^(n|no)$') { "over" } else { "replace" }
+        }
+      }
+
+      switch ($action) {
+        "keep" {
+          Write-Host "  keeping the installed copy" -ForegroundColor DarkGray
+          $runInstaller = $false
+        }
+        "replace" {
+          Uninstall-OpenCodeDesktop $existing | Out-Null
+        }
+        "over" {
+          Write-Host "  installing over the existing copy" -ForegroundColor DarkGray
+        }
+      }
+    }
+
+    if ($runInstaller) {
+      Write-Host "installing OpenCode Desktop $bundleVersion (silent)..." -ForegroundColor Cyan
+      # NSIS: /S is silent.
+      $p = Start-Process -FilePath $desktopSetup -ArgumentList "/S" -Wait -PassThru
+      if ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010) {
+        Write-Host "OpenCode Desktop installed" -ForegroundColor Green
+      }
+      else {
+        Write-Host "OpenCode Desktop installer exited $($p.ExitCode); run it manually if the app is missing" -ForegroundColor Yellow
+      }
+    }
+  }
+}
+else {
+  Write-Host "Desktop install skipped (-SkipDesktop)" -ForegroundColor DarkGray
+}
+
 Write-Host ""
-Write-Host "Done. Start with:" -ForegroundColor Green
-Write-Host "  $root\opencode\opencode.exe"
+Write-Host "Done." -ForegroundColor Green
+if (Test-Path (Join-Path $root "opencode\opencode-desktop-setup.exe")) {
+  Write-Host "  Start OpenCode Desktop from the Start Menu or the desktop shortcut." -ForegroundColor Green
+}

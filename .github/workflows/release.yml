@@ -1,6 +1,6 @@
 name: release
 
-# Triggered by a version tag (v2.4.3) or manually.
+# Triggered by a version tag (v2.4.4) or manually.
 # Produces the fully self-contained offline bundle and publishes it.
 #
 # The bundle already contains compiled plugin dist/ and vendored node_modules,
@@ -17,9 +17,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Upstream OpenCode tag to bundle (e.g. v2.4.3)'
+        description: 'Upstream OpenCode tag to bundle (e.g. v2.4.4)'
         required: true
-        default: 'v2.4.3'
+        default: 'v2.4.4'
       version:
         description: 'Version for this bundle (blank = derived from tag)'
         required: false
