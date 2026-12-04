@@ -159,57 +159,87 @@ function Test-Complete {
   return $true
 }
 
-# The GitHub release CDN throttles per connection, not overall: measured 11-19
-# KB/s on a single stream but 166 KB/s with 12 parallel range requests from the
-# same host. A sequential download of a 126 MB asset therefore takes close to two
-# hours while a segmented one finishes in minutes, so large files are split into
-# ranges fetched concurrently.
 function Invoke-DownloadParallel {
   param(
     [Parameter(Mandatory = $true)][string]$Url,
     [Parameter(Mandatory = $true)][string]$OutFile,
     [Parameter(Mandatory = $true)][long]$TotalBytes,
-    [int]$MaxParts = 12
+    [int]$MaxParts = 8
   )
   if (-not $script:Curl) { return $false }
   if ($TotalBytes -lt 4MB) { return $false }
 
   $dir = Split-Path -Parent $OutFile
-  $stem = [IO.Path]::GetFileNameWithoutExtension($OutFile)
   if (-not $dir) { $dir = "." }
+  $stem = [IO.Path]::GetFileNameWithoutExtension($OutFile)
 
-  # Keep segments large enough that per-request overhead stays negligible.
-  $wanted = [int][Math]::Ceiling($TotalBytes / 8MB)
-  if ($wanted -lt 1) { $wanted = 1 }
-  if ($wanted -gt $MaxParts) { $wanted = $MaxParts }
-  $partCount = $wanted
-  $partSize = [long][Math]::Ceiling([double]$TotalBytes / [double]$partCount)
-  Write-Note ("segmented download: {0} parts of ~{1:N1} MB" -f $partCount, ($partSize / 1MB))
+  # The release CDN throttles per connection: one stream measured 11-19 KB/s while
+  # several parallel range requests from the same host reached 166 KB/s. Pushing
+  # that too far backfires though - a run with 12 simultaneous direct connections
+  # was reset by the CDN on most of them - so the default is deliberately modest
+  # and each segment backs off to the proxy route on its own when it stalls.
+  $targetPart = 16MB
+  $count = [int][Math]::Ceiling([double]$TotalBytes / [double]$targetPart)
+  if ($count -lt 2) { $count = 2 }
+  if ($count -gt $MaxParts) { $count = $MaxParts }
+  $partSize = [long][Math]::Ceiling([double]$TotalBytes / [double]$count)
 
   $segments = @()
-  for ($i = 0; $i -lt $partCount; $i++) {
+  for ($i = 0; $i -lt $count; $i++) {
     $start = [long]($i * $partSize)
-    $end = [long][Math]::Min($TotalBytes - 1, $start + $partSize - 1)
+    $end = [long][Math]::Min([long]($TotalBytes - 1), [long]($start + $partSize - 1))
     if ($start -gt $end) { continue }
     $segments += [pscustomobject]@{
-      Index = $i
-      Start = $start
-      End   = $end
-      Want  = [long]($end - $start + 1)
-      Path  = Join-Path $dir ("{0}.part{1:D3}" -f $stem, $i)
-      Done  = $false
+      Index   = $i
+      Start   = $start
+      End     = $end
+      Want    = [long]($end - $start + 1)
+      Path    = Join-Path $dir ("{0}.part{1:D2}" -f $stem, $i)
+      OnProxy = $false
+      Stalls  = 0
+      Done    = $false
     }
   }
 
-  foreach ($s in $segments) { Remove-Item $s.Path -Force -ErrorAction SilentlyContinue }
+  # Downloading through a proxy is only worth switching to per segment; the whole
+  # batch should not flip at once or every segment restarts at zero progress.
+  $proxy = $null
+  if ($script:Proxies.Count -gt 0) { $proxy = $script:Proxies[0] }
+
+  function Add-FileBytes {
+    param([string]$Destination, [string]$Source)
+    if (-not (Test-Path $Source)) { return 0L }
+    $src = [IO.File]::OpenRead($Source)
+    $dst = [IO.File]::Open($Destination, [IO.FileMode]::Append, [IO.FileAccess]::Write)
+    try {
+      $buffer = [byte[]]::new(1MB)
+      $written = 0L
+      while (($read = $src.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        $dst.Write($buffer, 0, $read)
+        $written += $read
+      }
+      return $written
+    }
+    finally {
+      $src.Dispose()
+      $dst.Dispose()
+    }
+  }
+
+  foreach ($s in $segments) {
+    Remove-Item $s.Path -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType File -Force $s.Path | Out-Null
+  }
 
   try {
     $deadline = (Get-Date).AddMinutes(30)
     $idleRounds = 0
+    $round = 0
 
     while ((Get-Date) -lt $deadline) {
       $pending = @($segments | Where-Object { -not $_.Done })
       if ($pending.Count -eq 0) { break }
+      $round++
 
       $batch = @()
       foreach ($s in $pending) {
@@ -217,66 +247,81 @@ function Invoke-DownloadParallel {
         if (Test-Path $s.Path) { $have = (Get-Item $s.Path).Length }
         if ($have -ge $s.Want) { $s.Done = $true; continue }
 
-        # Fetch only the bytes still missing into a scratch file and append.
-        # -C - cannot be used here: it assumes the target holds a prefix of the
-        # *whole* file, but a segment starts at an arbitrary offset.
-        $partial = "$($s.Path).partial"
-        Remove-Item $partial -Force -ErrorAction SilentlyContinue
+        $scratch = "$($s.Path).recv"
+        Remove-Item $scratch -Force -ErrorAction SilentlyContinue
+        $errFile = "$($s.Path).err"
+        Remove-Item $errFile -Force -ErrorAction SilentlyContinue
+
+        # Only the bytes still missing are requested. -C - cannot be used: it
+        # assumes the file holds a prefix of the whole asset, while a segment
+        # starts at an arbitrary offset.
         $curlArgs = @(
           "-L", "--fail", "--silent", "--show-error",
           "--http1.1",
-          "--connect-timeout", "20",
+          "--connect-timeout", "15",
           "--speed-limit", "20000", "--speed-time", "30",
           "-r", "$($s.Start + $have)-$($s.End)",
-          "-o", $partial
+          "-o", $scratch
         )
-        # Segments go direct: the proxy adds no throughput here (measured equal)
-        # and its concurrency limit would serialise the parts.
-        $curlArgs += @("--noproxy", "*")
+        if ($s.OnProxy -and $proxy) { $curlArgs += @("--proxy", $proxy) }
+        else { $curlArgs += @("--noproxy", "*") }
         $curlArgs += $Url
 
-        $proc = Start-Process -FilePath $script:Curl.Source -ArgumentList $curlArgs -NoNewWindow -PassThru
-        $batch += [pscustomobject]@{ Part = $s; Proc = $proc; Partial = $partial }
+        $proc = Start-Process -FilePath $script:Curl.Source -ArgumentList $curlArgs `
+          -NoNewWindow -PassThru -RedirectStandardError $errFile
+        $batch += [pscustomobject]@{ Seg = $s; Proc = $proc; Scratch = $scratch; Err = $errFile }
       }
 
-      if ($batch.Count -eq 0 -and @($segments | Where-Object { -not $_.Done }).Count -gt 0) { continue }
+      if ($batch.Count -eq 0) { continue }
 
       $moved = $false
+      $fatal = $null
       foreach ($item in $batch) {
         $item.Proc.WaitForExit()
-        if (Test-Path $item.Partial) {
-          $bytes = [IO.File]::ReadAllBytes($item.Partial)
-          Remove-Item $item.Partial -Force -ErrorAction SilentlyContinue
-          if ($bytes.Length -gt 0) {
-            $fs = [IO.File]::Open($item.Part.Path, [IO.FileMode]::Append, [IO.FileAccess]::Write)
-            try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
-            $moved = $true
-          }
+
+        $added = 0L
+        if (Test-Path $item.Scratch) {
+          $added = Add-FileBytes -Destination $item.Seg.Path -Source $item.Scratch
+          Remove-Item $item.Scratch -Force -ErrorAction SilentlyContinue
         }
+
         $len = 0L
-        if (Test-Path $item.Part.Path) { $len = (Get-Item $item.Part.Path).Length }
-        if ($len -gt $item.Part.Want) { throw "part $($item.Part.Index) exceeded its range ($len > $($item.Part.Want))" }
-        if ($len -ge $item.Part.Want) { $item.Part.Done = $true; $moved = $true }
+        if (Test-Path $item.Seg.Path) { $len = (Get-Item $item.Seg.Path).Length }
+        if ($len -gt $item.Seg.Want) { $fatal = "part $($item.Seg.Index) exceeded its range ($len > $($item.Seg.Want))" }
+        if ($len -ge $item.Seg.Want) { $item.Seg.Done = $true }
+
+        if ($added -gt 0) {
+          $moved = $true
+          $item.Seg.Stalls = 0
+        }
+        else {
+          $item.Seg.Stalls++
+          # Alternate the route for this segment only; the others keep going.
+          if ($proxy -and $item.Seg.Stalls -le 3) { $item.Seg.OnProxy = -not $item.Seg.OnProxy }
+        }
+
+        Remove-Item $item.Err -Force -ErrorAction SilentlyContinue
       }
+      if ($fatal) { throw $fatal }
 
       $done = @($segments | Where-Object { $_.Done }).Count
       $haveBytes = 0L
       foreach ($s in $segments) {
         if (Test-Path $s.Path) { $haveBytes += (Get-Item $s.Path).Length }
       }
-      Write-Note ("  {0}/{1} parts complete, {2:N1}/{3:N1} MB" -f $done, $segments.Count, ($haveBytes / 1MB), ($TotalBytes / 1MB))
+      Write-Note ("  round {0}: {1}/{2} parts, {3:N1}/{4:N1} MB" -f $round, $done, $segments.Count, ($haveBytes / 1MB), ($TotalBytes / 1MB))
 
       if ($moved) { $idleRounds = 0 }
       else {
         $idleRounds++
-        if ($idleRounds -ge 6) { throw "segments made no progress for 6 rounds" }
+        if ($idleRounds -ge 5) { throw "segments made no progress for 5 rounds" }
         Start-Sleep -Seconds 2
       }
     }
 
     if (@($segments | Where-Object { -not $_.Done }).Count -gt 0) { throw "segmented download timed out" }
 
-    # Concatenate in order, then verify the byte count before trusting the result.
+    # Join in order, then confirm the byte count before anything trusts the file.
     if (Test-Path $OutFile) { Remove-Item $OutFile -Force -ErrorAction SilentlyContinue }
     $out = [IO.File]::Create($OutFile)
     try {
@@ -300,7 +345,11 @@ function Invoke-DownloadParallel {
     return $false
   }
   finally {
-    foreach ($s in $segments) { Remove-Item $s.Path -Force -ErrorAction SilentlyContinue }
+    foreach ($s in $segments) {
+      Remove-Item $s.Path -Force -ErrorAction SilentlyContinue
+      Remove-Item "$($s.Path).recv" -Force -ErrorAction SilentlyContinue
+      Remove-Item "$($s.Path).err" -Force -ErrorAction SilentlyContinue
+    }
   }
 }
 
