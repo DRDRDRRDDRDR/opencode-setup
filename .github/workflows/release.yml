@@ -236,25 +236,39 @@ jobs:
           $api = "https://api.github.com/repos/$env:GH_REPO"
 
           # The asset is processed asynchronously; poll until a digest shows up.
+          # A single failed request must not end the job: the release and its
+          # asset are already published at this point, and this step only proves
+          # the upload is intact. Retry with backoff and report the last error.
           $digest = $null
-          for ($i = 1; $i -le 30; $i++) {
-            $rel = Invoke-RestMethod -Uri "$api/releases/tags/$tag" -Headers $headers -Method Get
-            $asset = $rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
-            if ($asset) {
-              Write-Host ("  attempt {0}: state={1} size={2} digest={3}" -f $i, $asset.state, $asset.size, $asset.digest)
-              if ($asset.digest) { $digest = $asset.digest; break }
+          $lastError = $null
+          for ($i = 1; $i -le 40; $i++) {
+            try {
+              $rel = Invoke-RestMethod -Uri "$api/releases/tags/$tag" -Headers $headers -Method Get -TimeoutSec 60
+              $asset = $rel.assets | Where-Object { $_.name -like '*.zip' -and $_.name -like 'opencode-setup-*' } | Select-Object -First 1
+              if ($asset) {
+                Write-Host ("  attempt {0}: state={1} size={2} digest={3}" -f $i, $asset.state, $asset.size, $asset.digest)
+                if ($asset.digest) { $digest = $asset.digest; break }
+              }
+              else {
+                Write-Host ("  attempt {0}: asset not listed yet" -f $i)
+              }
             }
-            Start-Sleep -Seconds 5
+            catch {
+              $lastError = $_.Exception.Message
+              Write-Host ("  attempt {0}: request failed ({1})" -f $i, $lastError)
+            }
+            Start-Sleep -Seconds 10
           }
 
           Write-Host "local  sha256: $localSha"
           Write-Host "remote digest: $digest"
 
           if (-not $digest) {
-            throw "the published asset never reported a digest"
+            # Publishing already succeeded; fail loudly but say what is known.
+            throw "could not read the published digest after 40 attempts (last error: $lastError). The release and asset were uploaded, only the verification query failed."
           }
           if ($digest -notlike "*$localSha*") {
-            throw "published asset digest does not match the local bundle"
+            throw "published asset digest $digest does not match the local bundle $localSha"
           }
           Write-Host "digest verified" -ForegroundColor Green
 
