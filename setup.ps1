@@ -146,6 +146,22 @@ if (-not $SkipBuild) {
       Pop-Location
     }
   }
+
+  # bun install pulls dsh-providers-hub from the registry, which does not carry
+  # the local fixes (codearts transient rate limits, the v4.1 sg/1017 merge, and
+  # the closed-provider aggregate gate). Re-apply them here as well, so a setup
+  # run without a prebuilt bundle still ends up with the patched files.
+  $patchScript = Join-Path $root "scripts\patch-dsh-providers-hub.mjs"
+  $hubDir = Join-Path $root "plugins\opencode-providers-hub"
+  if ((Test-Path $patchScript) -and (Test-Path $hubDir)) {
+    Write-Host "patching dsh-providers-hub ..." -ForegroundColor Cyan
+    & node $patchScript $hubDir
+    if ($LASTEXITCODE -ne 0) {
+      Write-Host "  patch exited $LASTEXITCODE" -ForegroundColor Yellow
+    } else {
+      Write-Host "  patch ok" -ForegroundColor Green
+    }
+  }
 }
 
 $skillsSrc = Join-Path $root "config\skills"

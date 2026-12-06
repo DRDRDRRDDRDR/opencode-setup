@@ -38,7 +38,7 @@
     "@opencode/plugin": "^2.4.3",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "dsh-providers-hub": "2.42.261201",
+    "dsh-providers-hub": "2.45.261205",
     "luma-mcp": "^1.7.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

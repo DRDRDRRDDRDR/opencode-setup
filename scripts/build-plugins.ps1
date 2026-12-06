@@ -184,6 +184,31 @@ if ($failed.Count -gt 0) {
   exit 1
 }
 
+# bun install rewrites node_modules/dsh-providers-hub from the registry, which
+# drops the local patches (codearts transient rate limits, the v4.1 sg/1017
+# merge, and the closed-provider aggregate gate). Re-apply them after every
+# install so a clean checkout still ships the fixes.
+$patchScript = Join-Path $PSScriptRoot "patch-dsh-providers-hub.mjs"
+$hubPlugin = Join-Path $pluginsDir "opencode-providers-hub"
+if ((Test-Path $patchScript) -and (Test-Path $hubPlugin)) {
+  Write-Step "patch dsh-providers-hub"
+  Push-Location $hubPlugin
+  try {
+    $patch = Invoke-Child "node `"$patchScript`""
+    if ($patch.ExitCode -ne 0) {
+      Write-Warn2 "patch exited $($patch.ExitCode)"
+      $patch.Output -split "`r?`n" | Select-Object -Last 10 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+      Write-Host "FAILED:" -ForegroundColor Red
+      Write-Host "  opencode-providers-hub (patch)" -ForegroundColor Red
+      exit 1
+    }
+    Write-Ok $patch.Output.Trim()
+  }
+  finally {
+    Pop-Location
+  }
+}
+
 Write-Host "All plugins OK." -ForegroundColor Green
 Write-Host "  built:   $($built.Count) $($built -join ', ')"
 Write-Host "  skipped: $($skipped.Count)"
