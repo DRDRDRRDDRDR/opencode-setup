@@ -200,7 +200,8 @@ opencode-setup/
 │   ├── agent-purge-v2.ts     人格注入插件
 │   └── personas/             22 个人格文件
 ├── scripts/
-│   ├── build-plugins.ps1     编译全部插件（本地与 CI 共用）
+│   ├── build-plugins.ps1     编译全部插件（本地与 CI 共用，装依赖前先修 bun 缓存）
+│   ├── check-bun-cache.mjs   检测并清理 bun 缓存里版本错位的包目录
 │   ├── make-bundle.ps1       产出完整离线包
 │   └── scan-imports.cjs      校验依赖闭包，防止打包漏包
 ├── .github/workflows/
@@ -244,6 +245,23 @@ gh workflow run release.yml -f tag=v2.6.1 -f version=2.6.1
 凡是解析不到包的一律让构建失败。这个检查不是多余的——`dsh-credentials-local` 把
 `@deepseek-ai/dsh-atomic-write` 声明成 peer 依赖，只走 `dependencies` 会漏掉，
 装完启动才在用户日志里报 `Cannot find package`。
+
+### 依赖装不上时先查 bun 缓存
+
+bun 把每个包解压进全局缓存（默认 `~/.bun/install/cache`，本机被 `.npmrc` 指到
+`C:\Users\DR\cache`），目录名 `<name>@<version>@@@1` 就是它的身份。两个安装并发共用一个
+缓存时，Windows 上后写入的包会覆盖先写入的目录（bun #28062），于是目录名与内容对不上：
+`lru-cache@5.1.1@@@1` 里是 11.6.0，`@opencode/plugin@2.3.0@@@1` 里是 2.6.1 的清单。
+之后每次安装都硬链接这个坏目录，报错却是 `Cannot find module` 或
+`_lruCache is not a constructor`，离现场很远。
+
+```powershell
+node scripts/check-bun-cache.mjs        # 报告，坏条目存在时 exit 1
+node scripts/check-bun-cache.mjs --fix  # 删掉坏目录，下次 bun install 重新解压
+```
+
+`build-plugins.ps1` 与 `setup.ps1` 已在装依赖前自动执行 `--fix`，并且改用
+`bun install --frozen-lockfile`：版本装不上就当场报错，不会再静默换一个版本。
 
 ## 许可
 

@@ -107,6 +107,21 @@ foreach ($extra in @("AGENTS.md", "opencode-mem.jsonc")) {
 }
 
 if (-not $SkipBuild) {
+  # A corrupted bun cache (a package folder whose package.json says another
+  # version) hands the wrong tree to every install and only shows up much later
+  # as `Cannot find module`. Repair it before installing anything.
+  $cacheCheck = Join-Path $root "scripts\check-bun-cache.mjs"
+  if (Test-Path $cacheCheck) {
+    Write-Host "checking bun package cache ..." -ForegroundColor Cyan
+    & cmd /c "node `"$cacheCheck`" --fix >nul 2>&1"
+    if ($LASTEXITCODE -eq 0) {
+      Write-Host "  cache ok" -ForegroundColor Green
+    }
+    else {
+      Write-Host "  cache check exited $LASTEXITCODE (continuing)" -ForegroundColor Yellow
+    }
+  }
+
   $plugins = @(
     "opencode-goal-tools",
     "opencode-mcp-connector",

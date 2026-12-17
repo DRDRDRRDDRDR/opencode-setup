@@ -39,6 +39,11 @@ jobs:
       # This is the real check. It runs the same script a local install runs, so
       # CI cannot drift from what users actually execute. It starts from a clean
       # checkout with no node_modules and no dist.
+      - name: Check the bun package cache
+        shell: pwsh
+        run: |
+          node scripts/test-check-bun-cache.mjs
+
       - name: Build every plugin from scratch
         shell: pwsh
         run: |

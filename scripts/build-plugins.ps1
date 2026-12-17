@@ -96,6 +96,48 @@ $version = (Invoke-Child "bun --version").Output
 Write-Step "Bun $version"
 Write-Note "root: $Root"
 
+# A corrupted bun cache hands the wrong package tree to every install, and the
+# failure surfaces much later as `Cannot find module` or a build that used to
+# pass. Check before installing, so a bad entry is repaired instead of baked in.
+$cacheCheck = Join-Path $PSScriptRoot "check-bun-cache.mjs"
+if ((Test-Path $cacheCheck) -and -not $SkipInstall) {
+  Write-Step "bun cache"
+  $probe = Invoke-Child "node `"$cacheCheck`" --json"
+  $cacheFixable = $true
+  try {
+    # Bun's cache directory, and node's warnings, do not belong to the JSON:
+    # keep only the object that starts at the first `{`.
+    $raw = $probe.Output
+    $start = $raw.IndexOf("{")
+    if ($start -lt 0) { throw "no JSON in cache check output" }
+    $cacheState = ($raw.Substring($start) | ConvertFrom-Json)
+    $corrupt = @($cacheState.corrupt)
+  }
+  catch {
+    $cacheFixable = $false
+    $corrupt = @()
+    Write-Warn2 "cache check failed to parse; continuing without it"
+  }
+  if ($corrupt.Count -gt 0) {
+    Write-Warn2 "$($corrupt.Count) corrupted cache entries"
+    $corrupt | Select-Object -First 10 | ForEach-Object {
+      Write-Host "        $($_.display): expected $($_.expected), found $($_.found)" -ForegroundColor DarkGray
+    }
+    if ($corrupt.Count -gt 10) { Write-Host "        ... and $($corrupt.Count - 10) more" -ForegroundColor DarkGray }
+    $repair = Invoke-Child "node `"$cacheCheck`" --fix"
+    if ($repair.ExitCode -eq 0) {
+      Write-Ok "corrupted entries removed; installs will re-extract them"
+    }
+    else {
+      Write-Warn2 "cache repair exited $($repair.ExitCode)"
+      $repair.Output -split "`r?`n" | Select-Object -Last 8 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+    }
+  }
+  elseif ($cacheFixable) {
+    Write-Ok "clean ($($cacheState.scanned.packages) packages)"
+  }
+}
+
 $failed = @()
 $built = @()
 $skipped = @()
@@ -115,7 +157,10 @@ foreach ($dir in (Get-ChildItem $pluginsDir -Directory | Sort-Object Name)) {
   if (-not $SkipInstall) {
     Push-Location $dir.FullName
     try {
-      $install = Invoke-Child "bun install --silent"
+      # --frozen-lockfile: node_modules must match the committed lockfile, so a
+      # corrupted cache entry fails the install here instead of silently
+      # installing a package version the lockfile never asked for.
+      $install = Invoke-Child "bun install --frozen-lockfile --silent"
       if ($install.ExitCode -ne 0) {
         Write-Warn2 "bun install exited $($install.ExitCode)"
         $install.Output -split "`r?`n" | Select-Object -Last 10 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }

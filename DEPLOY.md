@@ -177,6 +177,33 @@ node .\scripts\pget.cjs <url> <输出路径> 12 http://127.0.0.1:3067
 由 `setup.ps1` 的 `bun install` 现场生成，不进仓库。如果安装后该插件报错，
 进 `plugins/opencode-providers-hub` 手动跑一次 `bun install`。
 
+**bun 全局缓存可能被写坏**
+
+现象是构建或运行时报 `Cannot find module ...`、`_lruCache is not a constructor`
+这类与代码无关的错误，而同一份代码此前能通过。根因在 bun 的安装缓存：
+每个包解压到 `<name>@<version>@@@1` 目录，目录名就是身份。两次并发安装共用
+一个缓存目录时（bun #28062 与 #33962 的修复在 1.4.4 之后），后写入的包会覆盖
+先写入的目录，于是 `lru-cache@5.1.1@@@1` 里躺着 11.6.0 的文件，
+`@opencode/plugin@2.3.0@@@1` 里是 2.6.1 的 `package.json`。之后每次安装都
+从这个坏目录硬链接，错误就出现在离现场很远的地方。
+
+判据很明确：目录名的版本号必须等于目录内 `package.json` 的 `version`。
+
+修复：
+
+```powershell
+# 只报告，有坏条目时 exit 1
+node scripts/check-bun-cache.mjs
+
+# 删除坏条目；下次 bun install 会重新解压
+node scripts/check-bun-cache.mjs --fix
+```
+
+`scripts/build-plugins.ps1` 与 `setup.ps1` 在安装依赖前都会自动跑一次
+`--fix`，并改用 `bun install --frozen-lockfile`：锁定文件要求的版本装不上
+就当场失败，而不是悄悄换成缓存里的另一个版本。手动排查时也可以用
+`bun install --no-cache` 强制绕过全局缓存。
+
 **`loop-recover` 的阈值是刻意调低的**
 
 `poolUnitMinChars: 2`，默认 8。实测默认值漏掉三字短句循环。改大之前先确认
