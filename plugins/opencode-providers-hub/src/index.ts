@@ -34,6 +34,7 @@ const DSH_DIR = path.join(homedir(), ".dsh")
 const GATEWAY_PORT = process.env.PROVIDERS_HUB_PORT ?? "18736"
 const GATEWAY_URL = `http://127.0.0.1:${GATEWAY_PORT}/v1`
 const PACKAGE = "@opencode/ai/providers/openai-compatible"
+const EFFORT_LADDER = ["low", "medium", "high"] as const
 const HUB_ROUTE = "/api/jet-hub"
 const HUB_ENDPOINT = "jet-hub"
 const CACHE_KEY = "models.v1"
@@ -126,7 +127,19 @@ function hubVersion(): string {
 // Plugin reloads re-import this module, but the server process keeps globals.
 // Sharing the host avoids a second listener on the gateway port and keeps the
 // captured management route usable after a reload.
-const slot = globalThis as unknown as { __providersHub?: HubHost }
+const slot = globalThis as unknown as {
+  __providersHub?: HubHost
+  /**
+   * In-flight boot. `setup()` runs once per workspace and again on every
+   * plugin reload, and the boot is async, so without a shared promise each
+   * concurrent caller passes the `__providersHub` check before the first one
+   * has registered its host. That produced two or three hubs on the same
+   * state directory, each with its own account refresher writing the whole
+   * file back from its own stale snapshot. Keep the promise on globalThis so
+   * reloaded module instances join the boot instead of starting another one.
+   */
+  __providersHubMounting?: Promise<void>
+}
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -260,6 +273,11 @@ function buildModels(providerID: Provider.ID, route: string, wire: WireModel[]):
         ...base.limit,
         ...(item.context_window ? { context: item.context_window } : {}),
       },
+      // Explicit variants also work with SDKs predating capabilities.reasoning.
+      variants: EFFORT_LADDER.map((effort) => ({
+        id: Model.VariantID.make(effort),
+        body: { reasoning_effort: effort },
+      })),
     })
   }
 
@@ -271,153 +289,34 @@ export default Plugin.define({
   async setup(ctx) {
     const log = (message: string) => console.log(`[providers-hub] ${message}`)
 
-    migrateHome(log)
-    // Upstream appends `jet-hub` and `openai-gateway` to this base directory.
-    process.env.DSH_JET_HUB_STATE_DIR = HOME_DIR
-    process.env.DSH_HOME = HOME_DIR
-    process.env.DSH_OPENAI_GATEWAY_PORT = GATEWAY_PORT
+    // Register the RPC surface before any boot step. The host disables a plugin
+    // whose setup or provider transform throws, and a disabled plugin loses its
+    // RPC registrations: the settings page then reports "RPC is unavailable:
+    // providers-hub" for a fault that happened somewhere else entirely.
+    // Registering first keeps account and usage management reachable so the
+    // real failure stays visible instead of disappearing behind that error.
+    let vision: VisionSettings = { ...VISION_DEFAULT }
 
-    // Register from the previous run's inventory immediately, so the model
-    // picker is populated from the first render; the live gateway list replaces
-    // it as soon as the hub answers.
-    const cached = (await ctx.storage.get(CACHE_KEY)) as WireModel[] | undefined
-    const source = {
-      key: readKey() ?? "",
-      wire: Array.isArray(cached) ? cached : ([] as WireModel[]),
-      // Largest snapshot seen this run; only a bigger inventory may overwrite it.
-      cached: Array.isArray(cached) ? cached : ([] as WireModel[]),
-    }
-
-    await ctx.provider.transform((editor) => {
-      if (source.wire.length === 0) return
-      for (const [route, list] of buildProviderGroups(source.wire)) {
-        const providerID = Provider.ID.make(`hub-${route}`)
-        editor.add({
-          info: {
-            ...Provider.Info.empty(providerID),
-            name: PROVIDER_NAMES[route] ?? route,
-            activation: "enabled",
-            package: PACKAGE,
-            settings: { baseURL: GATEWAY_URL, apiKey: source.key },
-          },
-          models: buildModels(providerID, route, list),
+    // The host keeps plugin console.log out of its log file, so a registration
+    // failure would otherwise be invisible. Write it to a file the user can
+    // inspect after the fact.
+    const trace = (message: string) => {
+      try {
+        mkdirSync(HOME_DIR, { recursive: true })
+        writeFileSync(path.join(HOME_DIR, "setup-trace.log"), `${new Date().toISOString()} ${message}\n`, {
+          flag: "a",
         })
-      }
-    })
-
-    const publish = async (key: string, wire: WireModel[]) => {
-      source.key = key
-      // The gateway fills its catalog lazily: on a cold start the aggregator
-      // advertises one model and only later expands to the full list. A smaller
-      // snapshot is a warm-up step, not a truth: keep the larger inventory for
-      // both the registered models and the cache.
-      if (wire.length >= source.cached.length) {
-        source.cached = wire
-        source.wire = wire
-        await ctx.storage.set(CACHE_KEY, wire)
-      } else {
-        source.wire = source.cached
-      }
-      await ctx.provider.reload()
-      log(`registered ${source.wire.length} models across ${buildProviderGroups(source.wire).size} providers`)
-    }
-
-    const startHost = (): HubHost => {
-      const host = new Context()
-      const routes = new Map<string, HubRoute>()
-
-      host.reflect.provide("connection", {
-        fetch: {
-          register(route: HubRoute) {
-            routes.set(route.path, route)
-          },
-        },
-      })
-
-      host.plugin(LocalCredentials as never, { path: path.join(HOME_DIR, ".credentials.yaml") } as never)
-      host.plugin(Credentials as never, {} as never)
-      host.plugin(Attachments as never, {} as never)
-      host.plugin(Llm as never, {} as never)
-      host.plugin(Commands as never, {} as never)
-
-      const state: HubHost = { host, routes, version: hubVersion() }
-      slot.__providersHub = state
-      return state
-    }
-
-    const mountHub = async () => {
-      const existing = slot.__providersHub
-      if (existing && existing.version === hubVersion()) {
+      } catch {
+        // last resort: the stderr stream still reaches --print-logs
         try {
-          const key = readKey()
-          if (key) {
-            const models = await fetchModels(key)
-            if (models.length > 0) {
-              await publish(key, models)
-              log("reused the running hub")
-              return
-            }
-          }
-        } catch {
-          // fall through to a fresh host
-        }
+          process.stderr.write(`[providers-hub] ${message}\n`)
+        } catch {}
       }
-
-      startHost()
-      await sleep(1000)
-      slot.__providersHub!.host.plugin(Hub as never, {} as never)
-
-      // The gateway advertises its catalog progressively: the aggregator starts
-      // with a single entry and expands once each channel's catalog loads. Poll
-      // until the inventory stops growing, then publish that settled snapshot.
-      let stable = 0
-      let lastCount = -1
-
-      for (let attempt = 0; attempt < 120; attempt++) {
-        await sleep(500)
-        const key = readKey()
-        if (!key) continue
-        try {
-          const models = await fetchModels(key)
-          if (models.length === 0) continue
-          slot.__providersHub!.gatewayKey = key
-          await publish(key, models)
-
-          if (models.length === lastCount) stable++
-          else {
-            stable = 0
-            lastCount = models.length
-          }
-          if (stable >= 4) return
-        } catch {
-          // gateway is not listening yet
-        }
-      }
-      log("gateway did not settle; keeping the largest snapshot seen")
     }
+    trace("setup entered")
 
-    const storedVision = (await ctx.storage.get(VISION_KEY)) as Partial<VisionSettings> | undefined
-    const vision: VisionSettings = { ...VISION_DEFAULT, ...(storedVision ?? {}) }
-
-    await ctx.mcp.transform((editor) => {
-      if (!vision.enabled) {
-        editor.remove("vision")
-        return
-      }
-      editor.set("vision", {
-        type: "local",
-        command: [process.env.PROVIDERS_HUB_NODE ?? "node", lumaEntry()],
-        environment: {
-          MODEL_PROVIDER: "custom",
-          CUSTOM_BASE_URL: vision.baseURL,
-          CUSTOM_API_KEY: readKey() ?? "",
-          CUSTOM_MODEL_NAME: vision.model,
-          MAX_TOKENS: "2048",
-        },
-      })
-    })
-
-    await ctx.rpc.register(ProvidersHubRpc, {
+    try {
+      await ctx.rpc.register(ProvidersHubRpc, {
       call: async (raw) => {
         const input = raw as { method: string; payload?: unknown }
         return { result: (await callHub(input.method, input.payload)) as Record<string, unknown> }
@@ -453,8 +352,219 @@ export default Plugin.define({
         return { text }
       },
     })
+    log("rpc registered: providers-hub.call is reachable")
+    trace("rpc registered ok")
+    } catch (error) {
+      trace(`rpc register FAILED: ${String(error)}`)
+      log(`could not register the RPC surface: ${String(error)}`)
+      throw error
+    }
 
-    void mountHub().catch((error: unknown) => log(`boot failed: ${String(error)}`))
+    // Everything below shapes the model list and the gateway. None of it is
+    // worth losing the RPC surface over, so a failure here is logged and the
+    // setup continues; the host only disables the plugin when setup throws.
+    try {
+      migrateHome(log)
+    } catch (error) {
+      log(`could not prepare the hub state directory: ${String(error)}`)
+    }
+    // Upstream appends `jet-hub` and `openai-gateway` to this base directory.
+    process.env.DSH_JET_HUB_STATE_DIR = HOME_DIR
+    process.env.DSH_HOME = HOME_DIR
+    process.env.DSH_OPENAI_GATEWAY_PORT = GATEWAY_PORT
+
+    // Register from the previous run's inventory immediately, so the model
+    // picker is populated from the first render; the live gateway list replaces
+    // it as soon as the hub answers.
+    const cached = await ctx.storage.get(CACHE_KEY).catch((error: unknown) => {
+      log(`could not read the model cache: ${String(error)}`)
+      return undefined
+    })
+    const cachedWire = (Array.isArray(cached) ? cached : []).filter(
+      (item): item is WireModel => !!item && typeof item === "object" && typeof item.id === "string",
+    )
+    const source = {
+      key: readKey() ?? "",
+      wire: cachedWire,
+      // Largest snapshot seen this run; only a bigger inventory may overwrite it.
+      cached: cachedWire,
+    }
+
+    // The host disables the whole plugin when a provider transform throws, and a
+    // disabled plugin loses its RPC registrations. One malformed cache entry used
+    // to take the entire settings page down with it, so guard the loop and keep
+    // the healthy routes.
+    await ctx.provider.transform((editor) => {
+      if (source.wire.length === 0) return
+      for (const [route, list] of buildProviderGroups(source.wire)) {
+        try {
+          const providerID = Provider.ID.make(`hub-${route}`)
+          editor.add({
+            info: {
+              ...Provider.Info.empty(providerID),
+              name: PROVIDER_NAMES[route] ?? route,
+              activation: "enabled",
+              package: PACKAGE,
+              settings: { baseURL: GATEWAY_URL, apiKey: source.key },
+            },
+            models: buildModels(providerID, route, list),
+          })
+        } catch (error) {
+          trace(`inventory failed models=${list.length} type=${error instanceof Error ? error.name : typeof error}`)
+          log(`could not publish the cached model list: ${String(error)}`)
+        }
+      }
+    })
+
+    const publish = async (key: string, wire: WireModel[]) => {
+      source.key = key
+      // The gateway fills its catalog lazily: on a cold start the aggregator
+      // advertises one model and only later expands to the full list. A smaller
+      // snapshot is a warm-up step, not a truth: keep the larger inventory for
+      // both the registered models and the cache.
+      if (wire.length >= source.cached.length) {
+        source.cached = wire
+        source.wire = wire
+        await ctx.storage.set(CACHE_KEY, wire).catch((error: unknown) => {
+          log(`could not persist the model cache: ${String(error)}`)
+        })
+      } else {
+        source.wire = source.cached
+      }
+      await ctx.provider.reload().catch((error: unknown) => {
+        trace(`provider reload failed type=${error instanceof Error ? error.name : typeof error}`)
+        log(`could not reload providers: ${String(error)}`)
+      })
+      log(`registered ${source.wire.length} models across ${buildProviderGroups(source.wire).size} providers`)
+    }
+
+    const startHost = (): HubHost => {
+      const host = new Context()
+      const routes = new Map<string, HubRoute>()
+
+      host.reflect.provide("connection", {
+        fetch: {
+          register(route: HubRoute) {
+            routes.set(route.path, route)
+          },
+        },
+      })
+
+      host.plugin(LocalCredentials as never, { path: path.join(HOME_DIR, ".credentials.yaml") } as never)
+      host.plugin(Credentials as never, {} as never)
+      host.plugin(Attachments as never, {} as never)
+      host.plugin(Llm as never, {} as never)
+      host.plugin(Commands as never, {} as never)
+
+      const state: HubHost = { host, routes, version: hubVersion() }
+      slot.__providersHub = state
+      return state
+    }
+
+    const mountOnce = async () => {
+      const existing = slot.__providersHub
+      if (existing && existing.version === hubVersion()) {
+        // Another workspace (or a reloaded copy of this module) already owns
+        // the host. Wait for its gateway instead of racing it with a second
+        // listener: a second host spawns another account refresher, and that
+        // refresher writes the whole state file back from its own stale
+        // snapshot, silently undoing provider toggles written elsewhere.
+        for (let attempt = 0; attempt < 40; attempt++) {
+          const key = readKey()
+          if (key) {
+            try {
+              const models = await fetchModels(key)
+              if (models.length > 0) {
+                await publish(key, models)
+                log("reused the running hub")
+                return
+              }
+            } catch {
+              // gateway is still starting up
+            }
+          }
+          await sleep(500)
+        }
+        log("reused the running hub; its gateway never answered")
+        return
+      }
+
+      startHost()
+      await sleep(1000)
+      slot.__providersHub!.host.plugin(Hub as never, {} as never)
+
+      // The gateway advertises its catalog progressively: the aggregator starts
+      // with a single entry and expands once each channel's catalog loads. Poll
+      // until the inventory stops growing, then publish that settled snapshot.
+      let stable = 0
+      let lastCount = -1
+
+      for (let attempt = 0; attempt < 120; attempt++) {
+        await sleep(500)
+        const key = readKey()
+        if (!key) continue
+        try {
+          const models = await fetchModels(key)
+          if (models.length === 0) continue
+          slot.__providersHub!.gatewayKey = key
+          await publish(key, models)
+
+          if (models.length === lastCount) stable++
+          else {
+            stable = 0
+            lastCount = models.length
+          }
+          if (stable >= 4) return
+        } catch {
+          // gateway is not listening yet
+        }
+      }
+      log("gateway did not settle; keeping the largest snapshot seen")
+    }
+
+    const storedVision = (await ctx.storage.get(VISION_KEY).catch(() => undefined)) as
+      | Partial<VisionSettings>
+      | undefined
+    if (storedVision) vision = { ...VISION_DEFAULT, ...storedVision }
+
+    await ctx.mcp.transform((editor) => {
+      if (!vision.enabled) {
+        editor.remove("vision")
+        return
+      }
+      // A missing luma-mcp entrypoint must not take the plugin down with it:
+      // the vision server is a side feature, the account pages are the point.
+      try {
+        editor.set("vision", {
+          type: "local",
+          command: [process.env.PROVIDERS_HUB_NODE ?? "node", lumaEntry()],
+          environment: {
+            MODEL_PROVIDER: "custom",
+            CUSTOM_BASE_URL: vision.baseURL,
+            CUSTOM_API_KEY: readKey() ?? "",
+            CUSTOM_MODEL_NAME: vision.model,
+            MAX_TOKENS: "2048",
+          },
+        })
+      } catch (error) {
+        log(`could not register the vision MCP server: ${String(error)}`)
+      }
+    })
+
+    const mountHub = (): Promise<void> => {
+      const pending = slot.__providersHubMounting
+      if (pending) return pending
+      const run = mountOnce().finally(() => {
+        if (slot.__providersHubMounting === run) slot.__providersHubMounting = undefined
+      })
+      slot.__providersHubMounting = run
+      return run
+    }
+
+    void mountHub().catch((error: unknown) => {
+      trace(`boot failed type=${error instanceof Error ? error.name : typeof error}`)
+      log(`boot failed: ${String(error)}`)
+    })
 
     return async () => {
       // The hub host owns the gateway and account refreshers. Leaving it alive

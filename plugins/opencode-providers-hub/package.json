@@ -20,6 +20,7 @@
   ],
   "description": "OpenCode V2 plugin that hosts the DSH providers hub, migrates its accounts and credentials, and exposes its model routes as an OpenAI-compatible provider.",
   "scripts": {
+    "postinstall": "node scripts/patch-dsh-providers-hub.mjs",
     "build": "vite build",
     "dev": "vite build --watch",
     "typecheck": "tsc --noEmit",
