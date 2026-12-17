@@ -1,22 +1,17 @@
-export const zh = {
-  title: "MCP 连接器",
-  description: "浏览连接器目录、安装 MCP 服务器，并完成登录授权。",
-
+{
+  "title": "MCP 连接器",
+  "description": "浏览连接器目录、安装 MCP 服务器，并完成登录授权。",
   "command.open": "打开 MCP 连接器",
   "command.toggle": "切换 MCP 连接器面板",
-
   "panel.title": "MCP 连接器",
   "panel.heading": "MCP 连接器",
   "panel.empty": "还没有安装 MCP 服务器。",
   "panel.open": "打开连接器市场",
   "panel.refresh": "刷新",
-
   "titlebar.label": "MCP",
   "menu.about": "关于 MCP 连接器",
-
   "settings.title": "MCP 连接器",
-  "settings.description":
-    "从连接器目录安装和管理 MCP 服务器。服务器仍由 OpenCode 运行，并会显示在「扩展 → MCP」里。",
+  "settings.description": "从连接器目录安装和管理 MCP 服务器。服务器仍由 OpenCode 运行，并会显示在「扩展 → MCP」里。",
   "settings.general": "连接器设置",
   "settings.registry": "连接器目录",
   "settings.registry.description": "JSON 目录地址，默认使用公开的 DSH 连接器仓库。",
@@ -25,10 +20,8 @@ export const zh = {
   "settings.titlebar.description": "在窗口标题栏显示一个小型 MCP 连接器入口。",
   "settings.refresh": "刷新目录",
   "settings.refreshing": "刷新中…",
-
   "catalog.title": "连接器市场",
-  "catalog.description":
-    "选一个平台，填入凭据并安装。安装后会出现在 OpenCode 的「扩展 → MCP」页面。",
+  "catalog.description": "选一个平台，填入凭据并安装。安装后会出现在 OpenCode 的「扩展 → MCP」页面。",
   "catalog.search": "搜索连接器",
   "catalog.all": "全部",
   "catalog.empty": "没有匹配的连接器。",
@@ -42,7 +35,6 @@ export const zh = {
   "catalog.auth.api-key": "API Key",
   "catalog.auth.bearer": "Token",
   "catalog.auth.oauth2-pkce": "OAuth",
-
   "installed.title": "已安装的 MCP 服务器",
   "installed.description": "这里管理的服务器会通过 OpenCode 的 MCP 运行时生效。",
   "installed.empty": "还没有安装。从下面选一个连接器开始。",
@@ -61,7 +53,6 @@ export const zh = {
   "installed.login": "登录",
   "installed.refresh": "刷新",
   "installed.external.note": "这个服务器是在 opencode.json 中添加的，请在那里管理。",
-
   "connector.close": "关闭",
   "connector.install": "安装",
   "connector.reinstall": "重新安装",
@@ -71,6 +62,9 @@ export const zh = {
   "connector.credentials": "凭据",
   "connector.oauth": "这个连接器使用 OAuth。先安装，再点「登录」，OpenCode 会打开授权页面。",
   "connector.oauth.installed": "已安装。点「登录」完成授权。",
+  "connector.oauth.unavailable": "当前无法使用 OAuth。请在 OpenCode 的 MCP 设置中检查服务器。",
+  "connector.oauth.timeout": "授权超时，请重新登录。",
+  "connector.oauth.success": "登录成功",
   "connector.required": "必填",
   "connector.optional": "可选",
   "connector.help": "打开配置说明",
@@ -85,17 +79,15 @@ export const zh = {
   "connector.install.failed": "安装失败：{{error}}",
   "connector.login.failed": "登录失败：{{error}}",
   "connector.token.note": "凭据保存在 OpenCode 的插件存储中，不会写进 opencode.json。",
-
   "toast.installed": "已安装 {{name}}",
   "toast.removed": "已移除 {{name}}",
   "toast.enabled": "已启用 {{name}}",
   "toast.disabled": "已停用 {{name}}",
   "toast.refreshed": "目录已刷新",
   "toast.login": "请在浏览器中完成登录。",
-
   "common.cancel": "取消",
   "common.confirm": "确认",
   "common.retry": "重试",
   "common.loading": "加载中…",
-  "common.error": "出错了",
-} satisfies Record<string, string>
+  "common.error": "出错了"
+}

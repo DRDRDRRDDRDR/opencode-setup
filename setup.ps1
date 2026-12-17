@@ -8,7 +8,8 @@
   3. Run bun install + build for the local plugins (skipped for prebuilt bundles)
   4. Install agent-purge into its auto-discovered plugin dir
   5. Seed the persona library at ~/.agent-purge
-  6. Install OpenCode Desktop silently when the bundle ships its installer
+  6. Install opencode-mcp-connector, retc GUI and companion GUI plugins
+  7. Install OpenCode Desktop silently when the bundle ships its installer
 
 .PARAMETER SkipPurge
   Do not install agent-purge or its persona library.
@@ -210,31 +211,54 @@ if (-not $SkipPurge) {
 # ------------------------------------------------------------------ retc GUI
 # Desktop-only plugin: translates the model's English reasoning into Simplified
 # Chinese in a side panel. It needs its npm deps installed because OpenCode loads
-# src/index.ts directly and the GUI bundle is referenced by path.
+# src/index.ts directly and the GUI comes from the Rune gui/plugin.toml tree.
+# Existing installs are refreshed in place: older bundles shipped a Vite-built
+# dist/gui-experimental.cjs and src/gui/*.tsx, and those stale paths must not be
+# left behind after the layout moved to gui/.
 if (-not $SkipRetc) {
   $retcSrc = Join-Path $root "plugins\retc"
   if (Test-Path $retcSrc) {
     $retcDst = Join-Path $ConfigDir "plugins\retc"
-    if (Test-Path $retcDst) {
-      Write-Host "retc exists, skip" -ForegroundColor DarkGray
-    } else {
-      New-Item -ItemType Directory -Force $retcDst | Out-Null
-      Copy-Item (Join-Path $retcSrc "*") $retcDst -Recurse -Force
-      Push-Location $retcDst
-      try {
-        & cmd /c "npm install --no-audit --no-fund --loglevel=error >nul 2>&1"
-        if ($LASTEXITCODE -eq 0) {
-          Write-Host "retc installed and deps resolved" -ForegroundColor Green
-        } else {
-          Write-Host "retc copied, npm install exited $LASTEXITCODE" -ForegroundColor Yellow
-        }
-      } finally {
-        Pop-Location
+    New-Item -ItemType Directory -Force $retcDst | Out-Null
+    foreach ($stale in @("dist", "vite.config.ts", "src\gui", "src\gui.tsx", "src\env.d.ts")) {
+      $stalePath = Join-Path $retcDst $stale
+      if (Test-Path $stalePath) {
+        Remove-Item $stalePath -Recurse -Force
+        Write-Host "retc: removed stale $stale" -ForegroundColor DarkGray
       }
+    }
+    Copy-Item (Join-Path $retcSrc "*") $retcDst -Recurse -Force
+    Push-Location $retcDst
+    try {
+      & cmd /c "npm install --no-audit --no-fund --loglevel=error >nul 2>&1"
+      if ($LASTEXITCODE -eq 0) {
+        Write-Host "retc installed and deps resolved" -ForegroundColor Green
+      } else {
+        Write-Host "retc copied, npm install exited $LASTEXITCODE" -ForegroundColor Yellow
+      }
+    } finally {
+      Pop-Location
     }
   } else {
     Write-Host "skip retc (plugins/retc missing)"
   }
+}
+
+# ---------------------------------------------------------------- companions
+# Rune GUI-only plugins installed beside the regular plugins in
+# <config>/plugins, which OpenCode scans automatically.
+$companionsSrc = Join-Path $root "companions"
+if (Test-Path $companionsSrc) {
+  $plugDst = Join-Path $ConfigDir "plugins"
+  New-Item -ItemType Directory -Force $plugDst | Out-Null
+  foreach ($companion in Get-ChildItem $companionsSrc -Directory) {
+    $companionDst = Join-Path $plugDst $companion.Name
+    New-Item -ItemType Directory -Force $companionDst | Out-Null
+    Copy-Item (Join-Path $companion.FullName "*") $companionDst -Recurse -Force
+    Write-Host "companion installed: $($companion.Name)" -ForegroundColor Green
+  }
+} else {
+  Write-Host "skip companions (companions/ missing)" -ForegroundColor DarkGray
 }
 
 # ------------------------------------------------------------- Desktop app

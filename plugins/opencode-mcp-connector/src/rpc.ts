@@ -39,7 +39,10 @@ export const McpConnectorRpc = Rpc.define({
     },
     catalogGet: {
       input: object({ id: { type: "string" }, registryUrl: { type: "string" } }, ["id"]),
-      output: object({ connector: { type: "object", additionalProperties: true } }, ["connector"]),
+      output: object({
+        connector: { type: "object", additionalProperties: true },
+        fields: { type: "array", items: { type: "object", additionalProperties: true } },
+      }, ["connector", "fields"]),
     },
     installedList: {
       input: object({}),

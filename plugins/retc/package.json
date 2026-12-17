@@ -28,33 +28,30 @@
   "exports": {
     ".": "./src/index.ts",
     "./rpc": "./src/rpc.ts",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
     "src",
-    "dist",
+    "gui",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
   ],
   "scripts": {
-    "build": "vite build",
-    "watch": "vite build --watch",
-    "typecheck": "tsc --noEmit"
+    "build": "npm run typecheck",
+    "watch": "tsc -p gui --watch",
+    "typecheck": "tsc --noEmit && tsc -p gui",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
-    "@opencode/plugin": "^2.3.0",
-    "@rollup/rollup-win32-x64-msvc": "^4.68.3"
+    "@opencode/plugin": "2.6.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "solid-js": "^1.9.0",
-    "typescript": "^5.9.0",
-    "vite": "^7.0.0",
-    "vite-plugin-solid": "^2.11.0"
+    "typescript": "^5.9.0"
   },
   "contributors": [
     {

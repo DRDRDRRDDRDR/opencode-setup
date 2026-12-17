@@ -1,0 +1,7 @@
+id = "providers-hub"
+name = "Providers Hub"
+version = "0.9.0"
+contract = "1.21"
+entry = "init.js"
+description = "管理本机模型供应商、账号、模型和视觉设置"
+capabilities = ["server-write", "workspace-write"]

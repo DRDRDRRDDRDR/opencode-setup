@@ -97,6 +97,7 @@ export interface CatalogPayload {
 
 export interface ConnectorPayload {
   readonly connector: CatalogConnector
+  readonly fields: readonly CredentialField[]
 }
 
 export interface McpStatus {

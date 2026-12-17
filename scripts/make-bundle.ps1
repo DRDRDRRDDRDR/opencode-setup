@@ -32,10 +32,10 @@
 
 .PARAMETER Version
   Version string for the file name and BUILD-INFO. Default: read from
-  -Tag (v2.4.4 -> 2.4.4), else "dev".
+  -Tag (v2.6.1 -> 2.6.1), else "dev".
 
 .PARAMETER Tag
-  Upstream OpenCode release tag to pull the Desktop installer from. Default v2.4.4.
+  Upstream OpenCode release tag to pull the Desktop installer from. Default v2.6.1.
 
 .PARAMETER DesktopPath
   Use this opencode-desktop-win-x64.exe instead of downloading.
@@ -44,14 +44,14 @@
   Do not run the plugin build (use when dist is already correct).
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.4.4
+  powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.6.1
 #>
 [CmdletBinding()]
 param(
   [string]$Root,
   [string]$OutDir,
   [string]$Version,
-  [string]$Tag = "v2.4.4",
+  [string]$Tag = "v2.6.1",
   [string]$DesktopPath,
   [switch]$SkipBuild
 )
@@ -169,7 +169,7 @@ else {
   $ok = $false
   if ($curl) {
     $run = Invoke-Child "`"$($curl.Source)`" -L --fail --silent --show-error --http1.1 --retry 3 --retry-all-errors --connect-timeout 20 -o `"$tmp`" `"$url`""
-    $ok = ($run.ExitCode -eq 0 -and (Test-Path $tmp) -and (Get-Item $tmp).Length -gt 200MB)
+    $ok = ($run.ExitCode -eq 0 -and (Test-Path $tmp) -and (Get-Item $tmp).Length -gt 100MB)
   }
   if (-not $ok) {
     Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -TimeoutSec 1800
@@ -193,8 +193,11 @@ else {
 }
 
 $desktopSize = (Get-Item $desktopDst).Length
-if ($desktopSize -lt 200MB) { throw "desktop installer is implausibly small ($desktopSize bytes)" }
+if ($desktopSize -lt 100MB) { throw "desktop installer is implausibly small ($desktopSize bytes)" }
 $desktopSha = Get-Sha256 $desktopDst
+if ($Tag -eq 'v2.6.1' -and $desktopSha -ne '9815f0eaeab5326dc1cbbe80ffe77eb8e71305805f8d4e8e07ec8aa10ec75cb3') {
+  throw 'Expected the official OpenCode v2.6.1 Windows x64 desktop installer'
+}
 Write-Ok ("Desktop  {0:N0} MB  sha256 {1}" -f ($desktopSize / 1MB), $desktopSha.Substring(0, 16))
 
 # ---------------------------------------------------------------- copy tree
@@ -290,7 +293,7 @@ function Resolve-RuntimeClosure {
 }
 
 $items = @(
-  "config", "purge", "docs", "scripts",
+  "config", "purge", "docs", "scripts", "companions",
   "setup.ps1", "install.ps1", "install.cmd",
   "uninstall.ps1", "uninstall.cmd",
   "README.md", "DEPLOY.md", "THIRD-PARTY.md"

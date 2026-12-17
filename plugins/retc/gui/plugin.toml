@@ -1,0 +1,11 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "retc"
+name = "RETC · 思考译文"
+version = "0.3.0"
+contract = "1.21"
+entry = "init.js"
+description = "在会话侧栏和消息下方显示简体中文思考译文"
+capabilities = ["server-write"]
+
+[[stores]]
+name = "style"

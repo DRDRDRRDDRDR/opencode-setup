@@ -1,0 +1,10 @@
+{
+  "name": "loop-recover-settings",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./server.js",
+    "./server": "./server.js",
+    "./gui-experimental": "./gui/plugin.toml"
+  }
+}

@@ -1,0 +1,15 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "mcp-connector"
+name = "MCP Connector"
+version = "0.2.0"
+contract = "1.21"
+entry = "init.js"
+app = "app.js"
+description = "Browse the connector catalog and manage installed MCP servers."
+capabilities = ["server-write"]
+
+[[stores]]
+name = "registry-url"
+
+[[stores]]
+name = "show-titlebar"

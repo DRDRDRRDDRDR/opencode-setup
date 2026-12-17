@@ -19,7 +19,7 @@ on:
       tag:
         description: 'Upstream OpenCode tag to bundle (e.g. v2.4.4)'
         required: true
-        default: 'v2.4.4'
+        default: 'v2.6.1'
       version:
         description: 'Version for this bundle (blank = derived from tag)'
         required: false

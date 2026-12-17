@@ -4,28 +4,29 @@ OpenCode **Desktop** 的 GUI 插件：把模型的**英文思考过程（reasoni
 
 > 这是 [heyuan29171/retc-opencode-reasoning-translator](https://github.com/heyuan29171/retc-opencode-reasoning-translator) 的 fork，
 > 主要改动：默认翻译引擎从 Bing 机翻换成聚合路由的 DeepSeek V4.1 Flash、修复代理环境下机翻返回空响应、
-> 以及时间线原位替换。上游版权与 MIT 许可证保持不变。
+> 以及 Rune Psychoscript GUI 适配。上游版权与 MIT 许可证保持不变。
 
-- 侧栏面板「思考译文」，灰色背景 + 黑色文字，和正文明显分开
+- 侧栏面板「思考译文」，支持浅灰、深灰、自定义配色和字号、行高
 - 边思考边翻译：服务端订阅 `session.reasoning.*` 事件，按句切块翻译后推给面板
 - 面板顶部可切换翻译模型（列出所有已配置模型）
-- **原位替换**：时间线里的英文思考直接换成中文译文，块尾可切「查看原文 / 显示译文」
+- **消息译文**：在匹配的消息底部显示译文，可折叠，原生思考块保持原样
 - 打开旧会话也会补历史译文（`history` RPC 兜底）
 - **完全不写会话消息**：零上下文占用，压缩/摘要也不会有残留
 - 不弹额外窗口，不修改 OpenCode 本体
 
 ## 环境要求
 
-- OpenCode **Desktop 2.2.0+**（桌面插件 API；在 2.3.0 上开发）
-- Node.js 22+（只用于构建 GUI 包）
+- OpenCode **Desktop 2.6.1**，Rune GUI 合约 `1.21`
+- Node.js 22.13+ 用于开发测试。GUI 直接加载 CommonJS，无需 Vite 打包。
 
 ## 安装
 
 ```powershell
 git clone https://github.com/DRDRDRRDDRDR/retc-opencode-reasoning-translator.git
 cd retc-opencode-reasoning-translator
-npm install
-npm run build
+npm ci --ignore-scripts
+npm run typecheck
+npm test
 ```
 
 在 `~/.config/opencode/opencode.json` 里加：
@@ -36,7 +37,7 @@ npm run build
 }
 ```
 
-**完全退出并重新打开 OpenCode Desktop**。进入会话后，右侧面板会多一个「思考译文」标签；也可以从侧栏 `+` 菜单或命令面板 `retc: 思考译文` 打开。
+在 Desktop 插件页启用 RETC。GUI 只申请 `server-write`，这是 `Server.RpcAsync` 的必需权限，包括查询类调用。进入会话后，从侧栏 `+` 菜单或命令面板 `retc: 思考译文` 打开。
 
 ## 使用
 
@@ -86,19 +87,17 @@ server 部分（@opencode/plugin）
       可选：free/bing 机翻（node:https 直连）或 zhipuai 直连
     → RPC 事件 reasoning 推给 GUI
 
-GUI 部分（./gui-experimental，Vite 打包）
-  Panel（侧栏）+ Inline（时间线原位替换）+ Style（灰色主题 CSS）
-    → 订阅 RPC 事件，按 session 过滤
-    → 流式渲染，自动滚动
+GUI 部分（./gui-experimental → gui/plugin.toml → init.js）
+  AddPanel + AddSlot("session.message.footer")
+    → 订阅 rpc.retc.reasoning，按 serverId 和 sessionID 过滤
+    → 切换会话或重连时重新读取 snapshot 和 history
+    → stickBottom 跟随译文，手动上滚时暂停
 ```
 
-原位替换的定位方式是 part id：服务端把 reasoning 拼成 `${messageID}:reasoning:${ordinal}`，
-GUI 直接用 `[data-timeline-part-id*=":reasoning:"]` 找块，不依赖 thought 容器和正文节点的层级。
-原文用挂在 part 上的 `data-retc-translated` 属性配合全局样式隐藏（流式重渲染不会把它冲掉），
-折叠态的块等展开后再插入译文。
-
-排错时看 `renderer.log` 里的 `[retc] inline ...` 行：`matched=0` 表示选择器失效，
-`mark=true` 但 `mdDisplay=block` 表示隐藏样式被覆盖。
+Rune 不暴露 DOM，也没有思考块替换接口。消息底部只显示 `messageId` 精确匹配
+`${assistantMessageID}:reasoning:${ordinal}` 前缀的译文，按 ordinal 排序。
+多步回合若仅提供一个锚点，其他消息的译文请从侧栏历史查看。历史最多保留 50 块，列表排除当前块。
+原生 Markdown 使用宿主配色。自定义前景、背景和字体用于纯文本，字体限默认和等宽。旧 CSS 样式不会自动迁移。
 
 整个流程只读事件，不写消息、不碰会话内容。
 
@@ -107,16 +106,17 @@ GUI 直接用 `[data-timeline-part-id*=":reasoning:"]` 找块，不依赖 though
 ```powershell
 npm run watch
 npm run typecheck
+npm test
 ```
 
-- GUI 改动：本地目录的 `./gui-experimental` 重新构建后，Desktop 会重新加载 GUI
+- GUI 改动：在插件页点 Reload，或用 `--plugin-hot` 启动开发环境。`npm run build` 仅做类型检查。
 - server 改动：需要重启 OpenCode Desktop
 
 ## 排错
 
 - 插件没加载：看 OpenCode 日志里的 `loading plugin` / `failed to load plugin`
 - 面板没有译文：确认当前模型会产出 reasoning；确认 provider 有可用额度
-- GUI 改完没生效：重新 `npm run build`，必要时重启 Desktop
+- GUI 改完没生效：确认 `./gui-experimental` 指向 `gui/plugin.toml`，并检查插件页是否需要重新启用
 
 ## License
 

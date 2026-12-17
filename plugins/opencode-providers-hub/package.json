@@ -6,7 +6,7 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
+    "./gui-experimental": "./rune/plugin.toml"
   },
   "license": "MIT",
   "author": "DRDRDRRDDRDR",

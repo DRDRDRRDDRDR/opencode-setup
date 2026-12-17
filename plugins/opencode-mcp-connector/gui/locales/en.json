@@ -1,22 +1,17 @@
-export const en = {
-  title: "MCP Connector",
-  description: "Browse a connector catalog, install MCP servers, and sign in to them.",
-
+{
+  "title": "MCP Connector",
+  "description": "Browse a connector catalog, install MCP servers, and sign in to them.",
   "command.open": "Open MCP Connector",
   "command.toggle": "Toggle MCP Connector panel",
-
   "panel.title": "MCP Connector",
   "panel.heading": "MCP Connector",
   "panel.empty": "No MCP servers installed yet.",
   "panel.open": "Open marketplace",
   "panel.refresh": "Refresh",
-
   "titlebar.label": "MCP",
   "menu.about": "About MCP Connector",
-
   "settings.title": "MCP Connector",
-  "settings.description":
-    "Install and manage MCP servers from a connector catalog. OpenCode still runs the servers and shows them under Extensions → MCP.",
+  "settings.description": "Install and manage MCP servers from a connector catalog. OpenCode still runs the servers and shows them under Extensions → MCP.",
   "settings.general": "Connector settings",
   "settings.registry": "Connector catalog",
   "settings.registry.description": "JSON catalog URL. The default is the public DSH connector registry.",
@@ -25,10 +20,8 @@ export const en = {
   "settings.titlebar.description": "Show a small MCP Connector pill in the window titlebar.",
   "settings.refresh": "Refresh catalog",
   "settings.refreshing": "Refreshing…",
-
   "catalog.title": "Connector marketplace",
-  "catalog.description":
-    "Pick a platform, fill in its credentials, and install it. Installed servers appear in OpenCode's Extensions → MCP page.",
+  "catalog.description": "Pick a platform, fill in its credentials, and install it. Installed servers appear in OpenCode's Extensions → MCP page.",
   "catalog.search": "Search connectors",
   "catalog.all": "All",
   "catalog.empty": "No connectors match your search.",
@@ -42,7 +35,6 @@ export const en = {
   "catalog.auth.api-key": "API key",
   "catalog.auth.bearer": "Token",
   "catalog.auth.oauth2-pkce": "OAuth",
-
   "installed.title": "Installed MCP servers",
   "installed.description": "Servers managed here are applied through OpenCode's MCP runtime.",
   "installed.empty": "Nothing installed yet. Pick a connector below.",
@@ -61,7 +53,6 @@ export const en = {
   "installed.login": "Sign in",
   "installed.refresh": "Refresh",
   "installed.external.note": "This server was added in opencode.json. Manage it there.",
-
   "connector.close": "Close",
   "connector.install": "Install",
   "connector.reinstall": "Reinstall",
@@ -69,9 +60,11 @@ export const en = {
   "connector.installed": "Installed",
   "connector.servers": "Servers",
   "connector.credentials": "Credentials",
-  "connector.oauth":
-    "This connector uses OAuth. Install it, then press Sign in; OpenCode will open the authorization page.",
+  "connector.oauth": "This connector uses OAuth. Install it, then press Sign in; OpenCode will open the authorization page.",
   "connector.oauth.installed": "Installed. Press Sign in to authorize.",
+  "connector.oauth.unavailable": "OAuth is unavailable. Check the server in OpenCode’s MCP settings.",
+  "connector.oauth.timeout": "Authorization timed out. Sign in again.",
+  "connector.oauth.success": "Sign-in complete",
   "connector.required": "Required",
   "connector.optional": "Optional",
   "connector.help": "Open setup guide",
@@ -86,17 +79,15 @@ export const en = {
   "connector.install.failed": "Install failed: {{error}}",
   "connector.login.failed": "Sign in failed: {{error}}",
   "connector.token.note": "Credentials are stored in OpenCode's plugin storage, not in opencode.json.",
-
   "toast.installed": "Installed {{name}}",
   "toast.removed": "Removed {{name}}",
   "toast.enabled": "Enabled {{name}}",
   "toast.disabled": "Disabled {{name}}",
   "toast.refreshed": "Catalog refreshed",
   "toast.login": "Complete the sign-in in your browser.",
-
   "common.cancel": "Cancel",
   "common.confirm": "Confirm",
   "common.retry": "Retry",
   "common.loading": "Loading…",
-  "common.error": "Something went wrong",
-} satisfies Record<string, string>
+  "common.error": "Something went wrong"
+}

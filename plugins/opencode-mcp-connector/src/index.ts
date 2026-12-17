@@ -133,7 +133,7 @@ export default Plugin.define({
     }
 
     const save = async () => {
-      await ctx.storage.set(INSTALLS_KEY, managed as never)
+      await ctx.storage.set(INSTALLS_KEY, compact(managed) as never)
     }
 
     // A transform is replayed on every registry rebuild. It is the only way a
@@ -221,7 +221,7 @@ export default Plugin.define({
         const catalog = await loadCatalog(store, { url: input.registryUrl })
         const connector = catalog.connectors.find((candidate) => candidate.id === input.id)
         if (!connector) throw new Error(`Connector "${input.id}" is not in the catalog.`)
-        return { connector: compact(connector) }
+        return compact({ connector, fields: fieldsFor(connector) })
       },
       installedList: async () => {
         const current = await statuses()

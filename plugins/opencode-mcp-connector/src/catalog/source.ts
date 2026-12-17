@@ -1,6 +1,6 @@
 import { DEFAULT_REGISTRY_URL } from "../constants.ts"
 import type { CatalogConnector } from "../types.ts"
-import { normalizeConnector } from "./normalize.ts"
+import { compact, normalizeConnector } from "./normalize.ts"
 
 const CACHE_KEY = "catalog.v1"
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000
@@ -78,7 +78,7 @@ export async function loadCatalog(
 
   try {
     const next = await fetchCatalog(url, options.signal)
-    await store.set(CACHE_KEY, next)
+    await store.set(CACHE_KEY, compact(next))
     return next
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)

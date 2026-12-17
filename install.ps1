@@ -23,7 +23,7 @@
   move it afterwards.
 
 .PARAMETER Tag
-  Release tag to install OpenCode Desktop from. Default v2.4.4.
+  Release tag to install OpenCode Desktop from. Default v2.6.1.
 
 .PARAMETER Branch
   Branch the installer downloads its own source tree from when it is not run
@@ -72,7 +72,7 @@
 param(
   [string]$Dest,
   [string]$Repo = "DRDRDRRDDRDR/opencode-setup",
-  [string]$Tag = "v2.4.4",
+  [string]$Tag = "v2.6.1",
   [string]$Branch = "main",
   [string]$ConfigDir = "$env:USERPROFILE\.config\opencode",
   [switch]$SkipBuild,
@@ -584,7 +584,7 @@ try {
     if ($Dest -ne $root) {
       # Install somewhere else: the checkout is used read-only as the template.
       New-Item -ItemType Directory -Force $Dest | Out-Null
-      foreach ($item in @("config", "plugins", "purge", "docs", "scripts", "setup.ps1", "install.ps1", "install.cmd", "uninstall.ps1", "uninstall.cmd", "README.md", "DEPLOY.md", "THIRD-PARTY.md", ".gitignore")) {
+      foreach ($item in @("config", "plugins", "purge", "companions", "docs", "scripts", "setup.ps1", "install.ps1", "install.cmd", "uninstall.ps1", "uninstall.cmd", "README.md", "DEPLOY.md", "THIRD-PARTY.md", ".gitignore")) {
         $src = Join-Path $root $item
         if (Test-Path $src) {
           Copy-Item $src (Join-Path $Dest $item) -Recurse -Force

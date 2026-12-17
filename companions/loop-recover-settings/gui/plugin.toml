@@ -1,0 +1,7 @@
+id = "loop-recover-settings"
+name = "循环恢复设置"
+version = "1.0.0"
+contract = "1.21"
+entry = "init.js"
+description = "编辑 opencode-loop-recover 0.2.4 的全局选项"
+capabilities = ["server-write"]

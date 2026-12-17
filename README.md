@@ -45,6 +45,7 @@ Bun 下用官方的每请求 `proxy`，Node 下用 undici 自己的 `fetch` + `P
 | `opencode-board` | 全局 Kanban 看板，9 个 `board_*` 工具让 agent 自己建卡、移卡、从卡开新会话 |
 | `agent-purge` | 人格注入，22 个人格文件，每轮按配置改写 system prompt |
 | `retc` | 把模型的英文 thinking 实时翻成简体中文，侧栏独立面板 |
+| `loop-recover-settings` | `loop-recover` 的设置页（独立 GUI 插件） |
 
 ### 十四个技能
 
@@ -186,13 +187,15 @@ opencode-setup/
 ├── install.ps1               一键安装器（自动下载源码与二进制）
 ├── install.cmd               双击入口
 ├── opencode/
-│   └── opencode.exe          便携版二进制（Release 下载）
+│   └── opencode-desktop-setup.exe  官方 Desktop 安装器（Release 下载）
 ├── config/
 │   ├── opencode.jsonc        配置模板（含 <ROOT>/<HOME>/<CONFIG> 占位符）
 │   ├── opencode-mem.jsonc    记忆插件配置
 │   ├── AGENTS.md             全局工作约定（脱敏版，由 instructions 加载）
 │   └── skills/               14 个技能
 ├── plugins/                  7 个插件源码（6 自研 + retc）
+├── companions/
+│   └── loop-recover-settings loop-recover 的 GUI 设置页
 ├── purge/
 │   ├── agent-purge-v2.ts     人格注入插件
 │   └── personas/             22 个人格文件
@@ -224,7 +227,7 @@ Release 并回验远端 digest 与本地 SHA-256 一致。
 手动触发时可以指定上游 tag 和版本号：
 
 ```bash
-gh workflow run release.yml -f tag=v2.4.3 -f version=2.4.3
+gh workflow run release.yml -f tag=v2.6.1 -f version=2.6.1
 ```
 
 ### 打包时为什么裁剪 node_modules

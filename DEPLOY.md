@@ -24,7 +24,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 2. 若目录里有 `BUILD-INFO.json` 且 `requiresBun: false`，判定为预打包产物，
    跳过 Bun 与编译（离线包走这条路）
 3. 调用 `setup.ps1`：替换 `<ROOT>`/`<HOME>`/`<CONFIG>`、写配置、铺技能、
-   部署 `AGENTS.md` 与 `opencode-mem.jsonc`、编译插件、装 `agent-purge` 与人格库
+   部署 `AGENTS.md` 与 `opencode-mem.jsonc`、编译插件、装 `agent-purge` 与人格库、
+   刷新 `retc` 并安装 `companions/` 下的 GUI 插件
 4. 运行包内的 OpenCode Desktop 安装器（NSIS，静默安装，按用户装，不需要管理员）
 
 包里只有 Desktop，不含命令行版。Desktop 自带同一个后台服务。
@@ -67,7 +68,7 @@ Same version already installed. Reinstall it? [y/N]
 | 参数 | 作用 |
 |---|---|
 | `-Dest <path>` | 安装目录，默认 `%LOCALAPPDATA%\opencode-setup`（仓库内运行时默认当前目录） |
-| `-Tag <tag>` | Desktop 安装器来自哪个 Release，默认 `v2.4.4` |
+| `-Tag <tag>` | Desktop 安装器来自哪个 Release，默认 `v2.6.1` |
 | `-Branch <name>` | 独立运行时从哪个分支拉源码，默认 `main` |
 | `-ConfigDir <path>` | 配置目标目录，默认 `%USERPROFILE%\.config\opencode` |
 | `-SkipBuild` | 跳过插件编译（只更新配置时用） |
@@ -125,10 +126,10 @@ $cfg = "$env:USERPROFILE\.config\opencode\opencode.jsonc"
 
 ```powershell
 # 编译插件 + 下载校验官方 Desktop 安装器 + 打 zip，约 40 秒
-powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.4.4
+powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.6.1
 
 # 用本地已有的安装器
-powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.4.4 -DesktopPath .\opencode-desktop-win-x64.exe
+powershell -ExecutionPolicy Bypass -File .\scripts\make-bundle.ps1 -Version 2.6.1 -DesktopPath .\opencode-desktop-win-x64.exe
 ```
 
 产物在 `dist-bundle/`。`BUILD-INFO.json` 记录安装器来源、每个插件版本和

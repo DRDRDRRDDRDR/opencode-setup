@@ -77,7 +77,7 @@
     // global Kanban board. The 9 board_* agent tools need OpenCode Desktop open
     // and connected to the same server: Desktop owns the board storage and the
     // server side only relays through its RPC bridge.
-    "opencode-board"
+    "opencode-board@0.4.0"
   ],
 
   // ---------------------------------------------------------------
