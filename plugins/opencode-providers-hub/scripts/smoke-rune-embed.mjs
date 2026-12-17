@@ -60,15 +60,28 @@ function rpcCall(method, payload) {
 
 // The boot script talks to the host through window.opencode.postMessage and
 // receives replies as opencode:message CustomEvents. Wire them together.
+const openExternal = []
+const savedFiles = []
+const picked = { files: [{ name: "backup.json", text: JSON.stringify({ accounts: [] }) }] }
 window.opencode.postMessage = (message) => {
   posted.push(message)
+  const reply = (detail) => window.dispatchEvent(new window.CustomEvent("opencode:message", { detail }))
   if (message.kind === "rpc") {
     rpcCall(message.method, message.payload)
-      .then((value) => window.dispatchEvent(new window.CustomEvent("opencode:message", { detail: { kind: "rpcReply", id: message.id, ok: true, value } })))
+      .then((value) => reply({ kind: "rpcReply", id: message.id, ok: true, value }))
       .catch((error) => {
         failures.push({ method: message.method, message: String(error) })
-        window.dispatchEvent(new window.CustomEvent("opencode:message", { detail: { kind: "rpcReply", id: message.id, ok: false, error: String(error) } }))
+        reply({ kind: "rpcReply", id: message.id, ok: false, error: String(error) })
       })
+  }
+  if (message.kind === "openExternal") openExternal.push(message.url)
+  if (message.kind === "save") {
+    savedFiles.push({ name: message.name, content: message.content })
+    reply({ kind: "saveReply", id: message.id, ok: true })
+  }
+  if (message.kind === "pickFile") {
+    const file = picked.files[0]
+    reply({ kind: "pickReply", id: message.id, ok: !!file, cancelled: !file, name: file?.name, text: file?.text })
   }
   return true
 }
@@ -99,6 +112,69 @@ for (const e of errors.slice(0, 5)) console.log("  ERR", e.slice(0, 200))
 
 assert.ok(text().includes("Providers") || text().includes("CodeArts") || text().includes("TRAE"), "page did not render provider content")
 assert.ok(!errors.some((e) => /mount failed|not registered|unknown module/.test(e)), "mount errors present")
+
+// --- Bridge helpers the original client relies on ---
+// window.open -> external browser request; the returned stub is what the
+// vendored login flow checks (`!loginWindow || loginWindow.closed`).
+const opened = window.__jhOpen("https://example.com/login")
+assert.ok(opened && opened.closed === false, "window.open stub reports an open window")
+opened.close()
+assert.equal(opened.closed, true, "close marks the stub closed")
+assert.deepEqual(openExternal, ["https://example.com/login"], "http(s) URLs go to the host browser")
+assert.equal(window.__jhOpen("javascript:alert(1)") && openExternal.length, 1, "non-http URLs are not forwarded")
+
+// confirm/alert bridge: a DOM modal inside the embed resolves the promise.
+const confirmPromise = window.__jhConfirm("删除账号？")
+const overlay = [...window.document.body.children].find((el) => el.style && el.style.zIndex === "2147483000")
+assert.ok(overlay, "confirm opens an in-embed modal")
+const confirmButton = [...overlay.querySelectorAll("button")].find((b) => b.textContent === "确定")
+assert.ok(confirmButton, "confirm modal has a confirm button")
+confirmButton.click()
+assert.equal(await confirmPromise, true, "confirm resolves true on 确定")
+const cancelPromise = window.__jhConfirm("再删一次？")
+const overlay2 = [...window.document.body.children].find((el) => el.style && el.style.zIndex === "2147483000")
+const cancelButton = [...overlay2.querySelectorAll("button")].find((b) => b.textContent === "取消")
+cancelButton.click()
+assert.equal(await cancelPromise, false, "confirm resolves false on 取消")
+const alertPromise = window.__jhAlert("保存失败")
+const overlay3 = [...window.document.body.children].find((el) => el.style && el.style.zIndex === "2147483000")
+assert.ok(overlay3.textContent.includes("保存失败"), "alert shows its message")
+;[...overlay3.querySelectorAll("button")].find((b) => b.textContent === "知道了").click()
+await alertPromise
+assert.ok(![...window.document.body.children].some((el) => el.style && el.style.zIndex === "2147483000"), "modal removed after close")
+
+// Hidden file input click -> host picker -> real File -> change event.
+const input = window.document.createElement("input")
+input.type = "file"
+input.style.display = "none"
+let changeFired = false
+input.addEventListener("change", () => { changeFired = true })
+window.document.body.appendChild(input)
+input.click()
+await sleep(200)
+assert.ok(changeFired, "picked backup file reaches the input's change handler")
+assert.equal(input.files && input.files.length, 1, "input receives a real File")
+assert.equal(input.files[0].name, "backup.json")
+input.remove()
+
+// blob download anchor click -> host save request.
+const csvBytes = new TextEncoder().encode("a,b\n1,2")
+const originalCreate = window.URL.createObjectURL
+const originalFetch = window.fetch
+window.URL.createObjectURL = () => "blob:test-1"
+window.fetch = async () => ({ arrayBuffer: async () => csvBytes.buffer })
+const anchor = window.document.createElement("a")
+anchor.href = "blob:test-1"
+anchor.download = "usage.csv"
+window.document.body.appendChild(anchor)
+anchor.click()
+await sleep(200)
+anchor.remove()
+window.URL.createObjectURL = originalCreate
+window.fetch = originalFetch
+assert.ok(savedFiles.some((f) => f.name === "usage.csv" && f.content.includes("a,b")), "download anchor content goes to host save")
+
 console.error = originalError
+console.log("bridge: openExternal", openExternal.length, "confirm/alert ok, pickFile ok, save ok")
 console.log("PASS Rune embed: vendor mounted in DOM, RPC bridged, UI rendered")
 process.exit(0)

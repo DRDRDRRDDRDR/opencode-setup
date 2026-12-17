@@ -18,7 +18,7 @@ const bundle = "bundle-source"
 const files = { "./web.js": web, "./embed-runtime.js": runtime, "./embed-bundle.js": bundle }
 let signalFires = 0
 let taskQueue = []
-const task = { defer(fn) { taskQueue.push(fn) } }
+const task = { defer(fn) { taskQueue.push(fn) }, spawn(fn) { taskQueue.push(fn) } }
 runInNewContext(source, {
   module: mod,
   task,

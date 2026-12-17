@@ -243,23 +243,34 @@ module.exports = plugin.defineWindow((ctx) => {
     title: "Providers Hub",
     size: "fullscreen",
     render: (view) => {
-      const state = embedId ? Embeds.State(embedId) : null
-      const problem = failed || (state && state.status === "error" ? state.error || "内嵌浏览器加载失败" : "")
-      if (problem) return ui.col({ gap: 10, pad: 16, w: "full" }, [
-        ui.text("Providers Hub 界面加载失败", { weight: "semibold", color: "status-danger" }),
-        ui.text(problem, { color: "text-weak", wrap: true }),
-        ui.row({ gap: 8 }, [ui.button({ text: "重试", variant: "primary", onPress: () => void openHub() })]),
-      ])
-      if (!embedId) return ui.col({ center: true, grow: 1, w: "full", h: "full" }, [ui.text("正在打开原版 Jet Hub 界面…", { color: "text-weak" })])
-      return ui.col({ grow: 1, w: "full", h: "full", gap: 0 }, [
-        ui.dialogHeader({ title: "Providers Hub", description: "原版 Jet Hub 界面 · Esc 或右上角关闭", closeLabel: "关闭" }),
-        ui.embed({ embed: embedId, w: "full", h: "full", grow: 1, radius: 0 }),
-      ])
+      try {
+        return renderDialog(view)
+      } catch (error) {
+        return ui.col({ gap: 8, pad: 16, w: "full" }, [
+          ui.text("Providers Hub 对话框渲染失败", { color: "status-danger", weight: "semibold" }),
+          ui.text(String((error && error.stack) || error), { color: "text-weak", wrap: true }),
+        ])
+      }
     },
     onDismiss: () => {
       // Leave the Providers Hub page visible underneath with its reopen button.
     },
   })
+
+  function renderDialog(view) {
+    const state = embedId ? Embeds.State(embedId) : null
+    const problem = failed || (state && state.status === "error" ? state.error || "内嵌浏览器加载失败" : "")
+    if (problem) return ui.col({ gap: 10, pad: 16, w: "full" }, [
+      ui.text("Providers Hub 界面加载失败", { weight: "semibold", color: "status-danger" }),
+      ui.text(problem, { color: "text-weak", wrap: true }),
+      ui.row({ gap: 8 }, [ui.button({ text: "重试", variant: "primary", onPress: () => void openHub() })]),
+    ])
+    if (!embedId) return ui.col({ center: true, grow: 1, w: "full", h: "full" }, [ui.text("正在打开原版 Jet Hub 界面…", { color: "text-weak" })])
+    return ui.col({ grow: 1, w: "full", h: "full", gap: 0 }, [
+      ui.dialogHeader({ title: "Providers Hub", description: "原版 Jet Hub 界面 · Esc 或右上角关闭", closeLabel: "关闭" }),
+      ui.embed({ embed: embedId, w: "full", h: "full", grow: 1, radius: 0 }),
+    ])
+  }
 
   ctx.AddSettingsPage({
     id: "hub",
@@ -270,9 +281,16 @@ module.exports = plugin.defineWindow((ctx) => {
       { id: "hub.vision", title: "识图", keywords: "vision image model luma" },
     ],
     render: (view, props) => {
-      const target = props && props.target
-      if (showVision === true || (showVision === null && target === "hub.vision")) return view.Memo("hub-vision", visionVersion(), () => renderVision(view))
-      return view.Memo("hub-open", `${changed.Version()}:${embedId}:${failed}:${showVision}`, () => renderOpen())
+      try {
+        const target = props && props.target
+        if (showVision === true || (showVision === null && target === "hub.vision")) return view.Memo("hub-vision", visionVersion(), () => renderVision(view))
+        return view.Memo("hub-open", `${changed.Version()}:${embedId}:${failed}:${showVision}:${autoOpened}`, () => renderOpen())
+      } catch (error) {
+        return ui.col({ gap: 8, w: "full" }, [
+          ui.text("Providers Hub 设置页渲染失败", { color: "status-danger", weight: "semibold" }),
+          ui.text(String((error && error.stack) || error), { color: "text-weak", wrap: true }),
+        ])
+      }
     },
   })
 
@@ -287,10 +305,12 @@ module.exports = plugin.defineWindow((ctx) => {
   function renderOpen() {
     // Opening the settings page opens the original Jet Hub interface in the
     // fullscreen dialog once; after the user closes it, the page keeps a
-    // button to reopen.
+    // button to reopen. The task is scheduled outside render: a task created
+    // while the page renders is dropped if the page is re-rendered before it
+    // runs.
     if (!autoOpened && !opening && !failed && !Dialog.IsOpen("hub")) {
       autoOpened = true
-      task.defer(() => {
+      task.spawn(() => {
         if (!opening && !disposed && !failed && !Dialog.IsOpen("hub")) void openHub()
       })
     }
@@ -316,7 +336,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let visionBusy = false
   let visionLoaded = false
   let showVision = null
-  const visionVersion = () => `${changed.Version()}:${visionLoaded}:${visionBusy}:${vision && vision.settings.enabled}:${vision && vision.settings.model}:${visionModels.length}`
+  const visionVersion = () => `${changed.Version()}:${visionLoaded}:${visionBusy}:${vision && vision.enabled}:${vision && vision.model}:${visionModels.length}`
 
   async function loadVision() {
     try {
@@ -351,8 +371,19 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function renderVision(view) {
+    try {
+      return renderVisionInner(view)
+    } catch (error) {
+      return ui.col({ gap: 8, w: "full" }, [
+        ui.text("识图设置渲染失败", { color: "status-danger", weight: "semibold" }),
+        ui.text(String(error && error.stack || error), { color: "text-weak", wrap: true }),
+      ])
+    }
+  }
+
+  function renderVisionInner(view) {
     if (!visionLoaded) {
-      task.defer(() => void loadVision())
+      task.spawn(() => void loadVision())
       return ui.col({ gap: 12, w: "full" }, [
         ui.row({ gap: 8 }, [ui.button({ text: "返回", onPress: () => { showVision = false; changed.Fire() } })]),
         ui.text("正在读取识图设置…", { color: "text-weak" }),
