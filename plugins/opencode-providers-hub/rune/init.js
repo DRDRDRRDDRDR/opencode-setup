@@ -1,178 +1,387 @@
-const plugin = require("@opencode/plugin")
+﻿const plugin = require("@opencode/plugin")
 const ui = require("@opencode/ui")
+const web = require("./web.js")
+const runtime = require("./embed-runtime.js")
+const bundle = require("./embed-bundle.js")
+
+const PROVIDER_NAMES = {
+  codearts: "CodeArts", buddy: "CodeBuddy", workbuddy: "WorkBuddy", lobsterai: "LobsterAI",
+  qoder: "Qoder", qodercn: "Qoder 中国版", trae: "TRAE", loomy: "Loomy", raccoon: "Raccoon",
+  minimax: "MiniMax", minimaxintl: "MiniMax 国际版", zcode: "ZCode", officeace: "OfficeAce",
+  cline: "Cline", gemini: "Gemini", accio: "Accio", aggregate: "聚合路由",
+  "jet-hub-auto": "自动选号", opencode: "OpenCode",
+}
+const providerName = (id) => PROVIDER_NAMES[id] || id
+// Inline raw script source into the embed document. Only the two HTML parser
+// hazards need escaping; both occur solely inside JS string literals.
+const inlineScript = (code) => code.replace(/<\/script/gi, "<\\/script").replace(/<!--/g, "<\\!--")
+
+function themeCss(dark) {
+  if (dark) {
+    return `:root {
+  --dsw-alias-bg-layer-1: #1c1f24;
+  --dsw-alias-bg-layer-2: #22262c;
+  --dsw-alias-bg-layer-3: #272b32;
+  --dsw-alias-bg-secondary: #23272e;
+  --dsw-alias-bg-input: #16191d;
+  --dsw-alias-bg-module-platform: #1c1f24;
+  --dsw-alias-bg-danger: #3a1d1d;
+  --dsw-alias-bg-error: #3a1d1d;
+  --dsw-alias-bg-warn: #3a2e18;
+  --dsw-alias-border-default: #30343b;
+  --dsw-alias-border-l1: #2a2d33;
+  --dsw-alias-border-l2: #30343b;
+  --dsw-alias-border-l3: #2a2d33;
+  --dsw-alias-border-secondary: #2a2d33;
+  --dsw-alias-border-tertiary: #2a2d33;
+  --dsw-alias-border-danger: #6d2a2a;
+  --dsw-alias-label-primary: #e6e8eb;
+  --dsw-alias-label-secondary: #b7bcc4;
+  --dsw-alias-label-tertiary: #8a8f98;
+  --dsw-alias-label-dimmed: #8a8f98;
+  --dsw-alias-label-danger: #ff8a8a;
+  --dsw-alias-label-error: #ff8a8a;
+  --dsw-alias-label-primary-foreground: #ffffff;
+  --dsw-alias-text-secondary: #b7bcc4;
+  --dsw-alias-brand-primary: #4f8cff;
+  --dsw-alias-button-primary-fill: #4f8cff;
+  --dsw-alias-button-primary-hover: #3f7aea;
+  --dsw-alias-primary: #4f8cff;
+  --dsw-alias-primary-tint: rgba(79, 140, 255, 0.16);
+  --dsw-alias-link: #7db0ff;
+  --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.06);
+  --dsw-alias-color-success: #6fd48a;
+  --dsw-alias-color-success-light: #14301d;
+  --dsw-alias-state-success-primary: #6fd48a;
+  --dsw-alias-state-error-primary: #ff8a8a;
+  --dsw-alias-state-warn-primary: #f0a56b;
+  --dsw-alias-status-success: #6fd48a;
+  --dsw-alias-status-info: #4f8cff;
+  --dsw-alias-status-warning: #f0a56b;
+  --dsw-alias-warning: #f0a56b;
+  --jh-font: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}`
+  }
+  return `:root {
+  --jh-font: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}`
+}
+
+function embedHtml(theme) {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Providers Hub</title>
+<style id="jh-base">${web.css}</style>
+<style id="jh-theme">${theme}</style>
+</head>
+<body>
+<div id="root"></div>
+<script>${inlineScript(runtime)}</script>
+<script>${web.prelude}</script>
+<script>${inlineScript(bundle)}</script>
+<script>${web.boot}</script>
+</body>
+</html>`
+}
 
 module.exports = plugin.defineWindow((ctx) => {
-  const server = ctx.GetService("Server")
-  const workspace = ctx.GetService("Workspace")
+  const { Server, Embeds, Dialog, Theme, Workspace, System, Toast } = ctx.services
   const changed = ctx.CreateSignal()
-  let busy = false, disposed = false, notice = "", confirm = null
-  let data = null, provider = "", page = "账号", offset = 0
-  ctx.Disposing.Connect(() => { disposed = true })
+  let disposed = false
+  let embedId = ""
+  let opening = false
+  let failed = ""
+  let autoOpened = false
+  ctx.Disposing.Connect(() => {
+    disposed = true
+  })
 
-  // Never forward local management actions or a local backup to a paired server.
-  async function rpc(method, input = {}) {
+  async function rpc(method, input) {
     if (disposed) throw new Error("已关闭")
-    const response = await server.RpcAsync("providers-hub", method, input, { server: "local" })
+    const response = await Server.RpcAsync("providers-hub", method, input || {}, { server: "local" })
     if (!response.ok || !response.json) throw new Error(`本机服务请求失败 ${response.status}`)
     return response.json.output ?? response.json
   }
-  async function call(method, payload = {}) {
-    const { result } = await rpc("call", { method, payload })
-    const reply = result?.result ?? result
-    if (reply?.ok !== true) throw new Error(`${method} 操作失败`)
+
+  async function call(method, payload) {
+    const { result } = await rpc("call", { method, payload: payload || {} })
+    const reply = result && result.result !== undefined ? result.result : result
+    if (!reply || reply.ok !== true) throw new Error(`${method} 操作失败${reply && reply.error ? `：${reply.error.message || reply.error.code || ""}` : ""}`)
     return reply.value
   }
-  async function load() {
-    const { order } = await call("provider.getOrder")
-    if (!order.includes(provider)) provider = order[0] || ""
-    const next = { order }
-    if (page === "视觉") {
-      next.vision = await rpc("visionGet")
-      next.models = (await rpc("visionModels")).models
-    } else if (page === "偏好") {
-      next.search = (await call("nativeSearch.getEnabled")).enabled
-      next.balance = (await call("sessionBalance.getEnabled")).enabled
-      next.daily = (await call("usage.autoCheckin")).autoCheckin?.enabled
-      next.active = (await call("aggregate.activeProvider")).provider
-    } else if (page === "备份") {
-      next.count = (await call("backup.status")).accounts
-    } else if (page === "网关") {
-      const { enabled, running, address } = await call("gateway.getEnabled")
-      next.gateway = { enabled, running, address }
-    } else if (provider) {
-      if (page === "账号") {
-        next.status = (await call("provider.status", { providers: [provider] })).statuses[provider]
-        next.accounts = (await call("account.list", { provider })).accounts
-      } else if (page === "模型") next.models = (await call("model.list", { provider })).models
-      else next.credits = (await call("credits.balances", { provider, force: true })).accounts
-    }
-    data = next
+
+  function deliver(message) {
+    if (!embedId || disposed) return
+    try {
+      Embeds.PostMessage(embedId, message)
+    } catch {}
   }
-  async function run(action) {
-    if (busy || disposed) return
-    busy = true
-    notice = ""
-    confirm = null
+
+  function pushTheme() {
+    deliver({ kind: "theme", css: themeCss(Theme.IsDark()) })
+  }
+
+  async function onRpc(id, method, payload) {
+    try {
+      const value = await call(method, payload)
+      deliver({ kind: "rpcReply", id, ok: true, value })
+    } catch (error) {
+      deliver({ kind: "rpcReply", id, ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  async function onSave(id, name, content) {
+    let ok = false
+    try {
+      ok = await Workspace.SaveFileAsAsync(String(name || "export.txt"), String(content == null ? "" : content))
+    } catch (error) {
+      Toast.Error("保存失败", error instanceof Error ? error.message : String(error))
+    }
+    deliver({ kind: "saveReply", id, ok })
+  }
+
+  async function onPickFile(id, extensions, title) {
+    try {
+      const files = await Workspace.PickFileAsync({ extensions: Array.isArray(extensions) && extensions.length ? extensions : ["json"], title: title || "选择文件" })
+      if (!files || !files.length) {
+        deliver({ kind: "pickReply", id, ok: false, cancelled: true })
+        return
+      }
+      const path = files[0]
+      const name = String(path).split(/[\\/]/).pop() || "file.json"
+      let text = ""
+      try {
+        const read = await rpc("readFile", { path })
+        text = read && typeof read.text === "string" ? read.text : ""
+      } catch (error) {
+        // Workspace.ReadFileAsync only reads inside the active workspace; a
+        // file picked from anywhere else goes through the hub's readFile RPC.
+        const fallback = await Workspace.ReadFileAsync(path).catch(() => null)
+        if (!fallback || typeof fallback.text !== "string") throw error
+        text = fallback.text
+      }
+      deliver({ kind: "pickReply", id, ok: true, cancelled: false, name, text })
+    } catch (error) {
+      deliver({ kind: "pickReply", id, ok: false, cancelled: false, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  Embeds.Message.Connect((id, payload) => {
+    if (id !== embedId || !payload || typeof payload !== "object") return
+    if (payload.kind === "ready") {
+      pushTheme()
+      return
+    }
+    if (payload.kind === "rpc" && typeof payload.id === "string") {
+      void onRpc(payload.id, payload.method, payload.payload)
+      return
+    }
+    if (payload.kind === "save" && typeof payload.id === "string") {
+      void onSave(payload.id, payload.name, payload.content)
+      return
+    }
+    if (payload.kind === "pickFile" && typeof payload.id === "string") {
+      void onPickFile(payload.id, payload.extensions, payload.title)
+      return
+    }
+    if (payload.kind === "openExternal" && typeof payload.url === "string" && /^https?:\/\//i.test(payload.url)) {
+      try { System.OpenExternal(payload.url) } catch {}
+      return
+    }
+    if (payload.kind === "log") {
+      console.error(`[providers-hub] ${payload.message || ""}`)
+    }
+  })
+  Embeds.Changed.Connect(() => {
+    if (embedId && Embeds.State(embedId).status === "error") {
+      failed = Embeds.State(embedId).error || "内嵌浏览器加载失败"
+      changed.Fire()
+    }
+  })
+  Theme.Changed.Connect(pushTheme)
+
+  async function ensureEmbed() {
+    if (embedId) return embedId
+    if (!Embeds.Available()) throw new Error("当前构建没有可用的内嵌浏览器引擎")
+    const id = await Embeds.CreateAsync({
+      html: embedHtml(themeCss(Theme.IsDark())),
+      title: "Providers Hub",
+      width: 960,
+      height: 640,
+      backgroundColor: Theme.IsDark() ? "#1c1f24" : "#ffffff",
+    })
+    if (disposed) {
+      Embeds.Close(id)
+      throw new Error("已关闭")
+    }
+    embedId = id
+    return id
+  }
+
+  async function openHub() {
+    if (opening || disposed) return
+    opening = true
+    failed = ""
     changed.Fire()
     try {
-      if (action) await action()
-      await load()
-    } catch (e) {
-      data = null
-      notice = e instanceof Error ? e.message : "加载失败，请重试"
+      await ensureEmbed()
+      if (disposed) return
+      Dialog.Open("hub")
+      pushTheme()
+    } catch (error) {
+      failed = error instanceof Error ? error.message : String(error)
     } finally {
-      busy = false
+      opening = false
       if (!disposed) changed.Fire()
     }
   }
-  async function login() {
-    const { accountId } = await call("account.create", { provider, mode: "browser" })
-    if (!accountId) throw new Error("登录未启动")
-    let opened = ""
-    for (let i = 0; i < 120 && !disposed; i++) {
-      await task.wait(2.5)
-      const poll = await call("login.poll", { accountId, provider })
-      if (poll.error || poll.success === false) throw new Error("登录失败")
-      if (poll.done) return
-      if (poll.loginUrl && poll.loginUrl !== opened && poll.loginUrl.startsWith("https://")) {
-        opened = poll.loginUrl
-        ctx.GetService("System").OpenExternal(opened)
-      }
-    }
-    throw new Error("登录超时")
-  }
-  async function importBackup(mode) {
-    const files = await workspace.PickFileAsync({ extensions: ["json"] })
-    if (!files?.length) return
-    const file = await workspace.ReadFileAsync(files[0])
-    if (!file.text) throw new Error("备份读取失败")
-    let payload
-    try { payload = JSON.parse(file.text) } catch { throw new Error("请选择有效的 JSON 备份") }
-    const result = await call("backup.import", { payload, mode })
-    notice = `已导入 ${result.accountsImported} 个账号`
-  }
-  function render() {
-    const label = (s) => ui.text(String(s), { wrap: true, w: "full" })
-    const row = (...children) => ui.row({ gap: 6, wrap: true, w: "full" }, children)
-    const button = (text, action, pressed = false) => ui.button({ text, pressed, disabled: busy, onPress: () => run(action) })
-    const ask = (text, description, action) => ui.button({ text, disabled: busy, onPress: () => {
-      confirm = { description, action }
-      changed.Fire()
-    } })
-    const box = (children) => ui.col({ gap: 10, w: "full" }, children)
-    if (confirm) return box([label(confirm.description), row(button("确认", confirm.action), button("取消", null))])
-    const nodes = [row(button(busy ? "请求中…" : "刷新本机 Hub", null), ...["账号", "模型", "积分", "视觉", "偏好", "网关", "备份"].map(
-      (name) => button(name, () => { page = name; offset = 0 }, name === page)
-    ))]
-    if (notice) nodes.push(label(notice))
-    if (!data || busy) return box(nodes)
-    if (["账号", "模型", "积分"].includes(page)) {
-      nodes.push(row(...data.order.map((id) => button(id, () => { provider = id; offset = 0 }, provider === id))))
-      if (!provider) nodes.push(label("暂无供应商"))
-    }
-    if (data.accounts) {
-      const closed = data.status.closed
-      nodes.push(row(button(closed ? "启用供应商" : "停用供应商", () => call("provider.setEnabled", { provider, enabled: closed })),
-        button("添加账号", login), button("全部复测", () => call("account.retestAll", { provider }))))
-      data.accounts.forEach((a, i) => {
-        const accountId = a.id
-        const move = (delta) => {
-          const orderedIds = data.accounts.map((item) => item.id)
-          orderedIds.splice(i, 1)
-          orderedIds.splice(i + delta, 0, accountId)
-          return call("account.reorder", { provider, orderedIds })
-        }
-        const actions = [button(a.enabled ? "停用" : "启用", () => call("account.update", { accountId, patch: { enabled: !a.enabled } })),
-          button("刷新", () => call("account.refresh", { accountId })), button("测试", () => call("account.test", { accountId })),
-          button("复测", () => call("account.retest", { accountId })), button("重置", () => call("account.reset", { accountId }))]
-        if (i > 0) actions.push(button("上移", () => move(-1)))
-        if (i + 1 < data.accounts.length) actions.push(button("下移", () => move(1)))
-        const name = a.nickname || accountId
-        actions.push(ask("删除", `删除 ${name} 和关联凭据？`, () => call("account.delete", { accountId })))
-        nodes.push(label(name), row(...actions))
+
+  ctx.AddDialog({
+    id: "hub",
+    title: "Providers Hub",
+    size: "fullscreen",
+    render: (view) => {
+      const state = embedId ? Embeds.State(embedId) : null
+      const problem = failed || (state && state.status === "error" ? state.error || "内嵌浏览器加载失败" : "")
+      if (problem) return ui.col({ gap: 10, pad: 16, w: "full" }, [
+        ui.text("Providers Hub 界面加载失败", { weight: "semibold", color: "status-danger" }),
+        ui.text(problem, { color: "text-weak", wrap: true }),
+        ui.row({ gap: 8 }, [ui.button({ text: "重试", variant: "primary", onPress: () => void openHub() })]),
+      ])
+      if (!embedId) return ui.col({ center: true, grow: 1, w: "full", h: "full" }, [ui.text("正在打开原版 Jet Hub 界面…", { color: "text-weak" })])
+      return ui.col({ grow: 1, w: "full", h: "full", gap: 0 }, [
+        ui.dialogHeader({ title: "Providers Hub", description: "原版 Jet Hub 界面 · Esc 或右上角关闭", closeLabel: "关闭" }),
+        ui.embed({ embed: embedId, w: "full", h: "full", grow: 1, radius: 0 }),
+      ])
+    },
+    onDismiss: () => {
+      // Leave the Providers Hub page visible underneath with its reopen button.
+    },
+  })
+
+  ctx.AddSettingsPage({
+    id: "hub",
+    title: "Providers Hub",
+    description: "原版 Jet Hub 管理界面；识图在下方单独设置。",
+    entries: [
+      { id: "hub.jethub", title: "Jet Hub", keywords: "accounts credits gateway models aggregate backup usage network settings" },
+      { id: "hub.vision", title: "识图", keywords: "vision image model luma" },
+    ],
+    render: (view, props) => {
+      const target = props && props.target
+      if (showVision === true || (showVision === null && target === "hub.vision")) return view.Memo("hub-vision", visionVersion(), () => renderVision(view))
+      return view.Memo("hub-open", `${changed.Version()}:${embedId}:${failed}:${showVision}`, () => renderOpen())
+    },
+  })
+
+  ctx.AddCommand({
+    id: "manage",
+    title: "管理 Providers Hub",
+    run: () => {
+      void openHub()
+    },
+  })
+
+  function renderOpen() {
+    // Opening the settings page opens the original Jet Hub interface in the
+    // fullscreen dialog once; after the user closes it, the page keeps a
+    // button to reopen.
+    if (!autoOpened && !opening && !failed && !Dialog.IsOpen("hub")) {
+      autoOpened = true
+      task.defer(() => {
+        if (!opening && !disposed && !failed && !Dialog.IsOpen("hub")) void openHub()
       })
     }
-    if (data.credits) {
-      nodes.push(button("全部签到", () => call("credits.claimAll")))
-      for (const a of data.credits) nodes.push(label(`${a.nickname || a.accountId} · ${a.balance?.total ?? "—"} 积分`))
+    const nodes = []
+    if (failed) {
+      nodes.push(ui.text("Providers Hub 界面加载失败", { weight: "semibold", color: "status-danger" }))
+      nodes.push(ui.text(failed, { color: "text-weak", wrap: true }))
     }
-    if (data.vision) {
-      const { enabled, model } = data.vision.settings
-      nodes.push(label(`当前视觉模型 · ${model}`), button(enabled ? "关闭视觉" : "启用视觉", () => rpc("visionSet", { enabled: !enabled })))
-    }
-    if (data.models) {
-      const models = data.models
-      if (offset >= models.length) offset = 0
-      for (const m of models.slice(offset, offset + 20)) {
-        nodes.push(data.vision ? button(m.name || m.id, () => rpc("visionSet", { model: m.id }), m.id === data.vision.settings.model)
-          : row(button(m.disabled ? "启用" : "停用", () => call("model.setDisabled", { provider, modelId: m.id, disabled: !m.disabled })), ui.text(m.name || m.id)))
-      }
-      if (offset) nodes.push(button("上一页", () => { offset -= 20 }))
-      if (models.length > offset + 20) nodes.push(button("下一页", () => { offset += 20 }))
-    }
-    if (page === "偏好") {
-      nodes.push(label(`当前轮换供应商 · ${data.active || "—"}`), row(
-        button("原生搜索", () => call("nativeSearch.setEnabled", { enabled: !data.search }), !!data.search),
-        button("会话余额", () => call("sessionBalance.setEnabled", { enabled: !data.balance }), !!data.balance),
-        button("自动签到", () => call("usage.autoCheckin", { enabled: !data.daily }), !!data.daily),
-        button("按到期时间轮换", () => call("aggregate.setOrderMode", { mode: "expiry" })),
-        button("手动轮换", () => call("aggregate.setOrderMode", { mode: "manual" }))))
-    }
-    if (data.gateway) {
-      const g = data.gateway
-      nodes.push(label(g.running ? `运行中 · ${g.address?.host}:${g.address?.port}` : "已停止"),
-        ask(g.enabled ? "关闭网关" : "开启网关", "切换本机网关可能中断正在进行的模型请求，继续？", () => call("gateway.setEnabled", { enabled: !g.enabled })))
-    }
-    if (page === "备份") nodes.push(label(`${data.count} 个账号`), row(
-      ask("导出", "备份可能包含凭据，请保存在本机私有目录。继续？", async () => {
-        const backup = await call("backup.export")
-        notice = await workspace.SaveFileAsAsync("hub-backup.json", JSON.stringify(backup.payload)) ? "已导出" : "已取消"
-      }), button("合并导入", () => importBackup("merge")), ask("替换导入", "选择文件后将覆盖现有账号，继续？", () => importBackup("replace"))))
-    return box(nodes)
+    nodes.push(ui.row({ gap: 8, wrap: true }, [
+      ui.button({ text: opening ? "正在打开…" : "打开原版 Jet Hub 界面", variant: "primary", disabled: opening, onPress: () => void openHub() }),
+      ui.button({ text: "识图设置", onPress: () => { showVision = true; changed.Fire() } }),
+    ]))
+    nodes.push(ui.text("账号、积分、模型、聚合、网关、备份、用量与网络设置都在原版 Jet Hub 界面里。识图在设置页的「识图」条目中单独配置。", { color: "text-weak", wrap: true }))
+    return ui.col({ gap: 12, w: "full" }, nodes)
   }
-  ctx.AddSettingsPage({ id: "hub", title: "Providers Hub", render })
-  ctx.AddCommand({ id: "manage", title: "管理 Providers Hub", run: () => {
-    ctx.GetService("Layout").OpenSettings("hub")
-    return run(null)
-  } })
+
+  // ---- Vision settings (the only page that stays native; the vendored
+  // Jet Hub client has no vision tab). ----
+  let vision = null
+  let visionModels = []
+  let visionError = ""
+  let visionNotice = ""
+  let visionBusy = false
+  let visionLoaded = false
+  let showVision = null
+  const visionVersion = () => `${changed.Version()}:${visionLoaded}:${visionBusy}:${vision && vision.settings.enabled}:${vision && vision.settings.model}:${visionModels.length}`
+
+  async function loadVision() {
+    try {
+      const state = await rpc("visionGet", {})
+      vision = state.settings
+      visionModels = (await rpc("visionModels", {})).models || []
+      visionError = ""
+    } catch (error) {
+      visionError = error instanceof Error ? error.message : String(error)
+    } finally {
+      visionLoaded = true
+      changed.Fire()
+    }
+  }
+
+  async function applyVision(enabled, model) {
+    if (visionBusy) return
+    visionBusy = true
+    visionNotice = ""
+    changed.Fire()
+    try {
+      const result = await rpc("visionSet", { enabled, model })
+      vision = result.settings
+      visionNotice = "已应用，识图服务正在重启（几秒钟）。"
+      visionError = ""
+    } catch (error) {
+      visionError = error instanceof Error ? error.message : String(error)
+    } finally {
+      visionBusy = false
+      changed.Fire()
+    }
+  }
+
+  function renderVision(view) {
+    if (!visionLoaded) {
+      task.defer(() => void loadVision())
+      return ui.col({ gap: 12, w: "full" }, [
+        ui.row({ gap: 8 }, [ui.button({ text: "返回", onPress: () => { showVision = false; changed.Fire() } })]),
+        ui.text("正在读取识图设置…", { color: "text-weak" }),
+      ])
+    }
+    const nodes = []
+    nodes.push(ui.row({ gap: 8, wrap: true }, [
+      ui.button({ text: "返回", onPress: () => { showVision = false; changed.Fire() } }),
+      ui.button({ text: "重新读取", onPress: () => { visionLoaded = false; changed.Fire() } }),
+    ]))
+    if (visionError) nodes.push(ui.text(visionError, { color: "status-danger", wrap: true }))
+    if (visionNotice) nodes.push(ui.text(visionNotice, { color: "status-success", wrap: true }))
+    if (vision) {
+      nodes.push(ui.settingsList({}, [
+        ui.settingsRow({ id: "vision.enabled", title: "识图服务", description: "由 luma-mcp 调用本机网关完成；切换后 MCP 服务器会重启。" },
+          ui.switch({ checked: !!vision.enabled, disabled: visionBusy, onChange: view.Handler(() => void applyVision(!vision.enabled, vision.model)) })),
+        ui.settingsRow({ id: "vision.model", title: "当前识图模型", description: vision.model || "—" }),
+      ]))
+      const options = visionModels.map((item) => ({ value: item.id, label: `${providerName(item.provider)} · ${item.name || item.id}` }))
+      if (options.length > 0) {
+        nodes.push(ui.col({ gap: 6, w: "full" }, [
+          ui.text("切换模型", { weight: "semibold" }),
+          ui.row({ gap: 8, wrap: true, align: "center" }, [
+            ui.select({ value: vision.model, options, disabled: visionBusy, onChange: view.Handler((event) => void applyVision(true, event.value)) }),
+            ui.button({ text: "刷新模型列表", disabled: visionBusy, onPress: view.Handler(() => { visionLoaded = false; changed.Fire() }) }),
+          ]),
+        ]))
+      }
+    }
+    return ui.col({ gap: 12, w: "full" }, nodes)
+  }
 })

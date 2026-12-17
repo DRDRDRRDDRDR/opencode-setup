@@ -25,7 +25,8 @@ credential, and expose the hub's model routes as a normal OpenCode provider.
    已安装的 `dsh-providers-hub` 复制）。插件只提供它需要的宿主表面（`__ModuleLoader__`、
    `ctx.slots`、`ctx.connection.rpc.call`），页面、弹窗、登录表单、积分、签到、网关、模型、
    聚合、备份、网络设置全部是上游代码，没有重写。
-   - 对外只多补一件上游没有的能力：**OpenCode 没有 composer 插槽**，所以底部状态条
+   - OpenCode 2.6.x 里该面板通过 `ui.embed` 在隔离 Web 嵌入面中运行（见下面「Rune GUI」）。
+   - 对外只多补一件上游没有的能力：识图（`luma-mcp`）设置页，以及底部状态条
      （`Slot @ window.bottom`）按渠道列出剩余积分，点击后浮出上游的 `Token 用量` 面板。
 6. **Token 用量**：上游把日累计写入 `jet-hub/token-ledger.json`（UTC+8 日界，保留 90 天），
    重启不丢；逐笔明细只在内存里保留最近 500 条，重启清空（上游既定行为）。
@@ -152,16 +153,38 @@ DSH_JET_HUB_STATE_DIR > profileContext.home > DSH_HOME > ~/.dsh
 账号 0 个、历史 0 天、网关密钥另生成一把，面板看起来「用不了了」。
 `scripts/verify-state-dir.ts` 就是盯这件事的回归测试（含 `profileContext.home` 抢优先级的情况）。
 
+## Rune GUI（OpenCode 2.6.1）
+
+OpenCode 2.6.x 的桌面端不再运行 Electron/SolidJS GUI 插件，改用 Psychoscript 的 `plugin.toml` 清单与隔离 Web 嵌入面。本仓库的 Rune 入口在 `rune/`：
+
+| 文件 | 作用 |
+| --- | --- |
+| `rune/plugin.toml` | 清单：`entry = "init.js"`，能力 `server-write`、`workspace-write`、`embeds` |
+| `rune/init.js` | 注册 `Providers Hub` 设置页、全屏对话框与「管理 Providers Hub」命令；负责 RPC、主题、保存/打开外链桥接 |
+| `rune/web.js` | 嵌入页的样式、模块加载前置脚本、挂载脚本（确认框/提示框/外链/文件选择/下载桥接） |
+| `rune/embed-runtime.js` | 构建产物：压缩后的 React 19 + ReactDOM 运行时 |
+| `rune/embed-bundle.js` | 构建产物：`vendor/jet-hub.js`，把同步 `confirm/alert/window.open` 换成宿主异步桥接 |
+
+打开「设置 → Providers Hub」时，插件用 `ui.embed` 在全屏对话框里挂载**原版 Jet Hub 界面**（账号、积分、模型、聚合、网关、备份、用量、网络与设置全部是上游代码）。设置页里的「识图」条目保留原生实现，因为上游客户端没有识图页。
+
+```bash
+node scripts/build-rune-embed.mjs     # 重新生成 rune/embed-runtime.js 与 rune/embed-bundle.js
+node scripts/smoke-rune.mjs           # 插件宿主侧桥接回归
+node scripts/smoke-rune-embed.mjs     # 在 happy-dom 中挂载原版界面并跑 RPC
+```
+
+`rune/` 下的文件按 Psychoscript 的 CommonJS 约定书写（`require` / `module.exports`）；`web.js` 只用字符串，避免与外层模板字符串冲突。
+
 ## 开发
 
 ```bash
 bun install
 bun run typecheck
-bun run build      # 构建设置页 dist/gui-experimental.cjs
+bun run build      # 构建旧版设置页 dist/gui-experimental.cjs（OpenCode 2.6.x 不再加载）
 ```
 
-服务端源码 `src/index.ts`、`src/rpc.ts`；设置页在 `src/gui/`。OpenCode 直接加载服务端
-TypeScript，设置页需要先构建。
+服务端源码 `src/index.ts`、`src/rpc.ts`；Rune GUI 在 `rune/`，旧版设置页在 `src/gui/`。OpenCode 直接加载服务端
+TypeScript，Rune GUI 由 `node scripts/build-rune-embed.mjs` 生成嵌入资源后加载。
 
 ## License
 
