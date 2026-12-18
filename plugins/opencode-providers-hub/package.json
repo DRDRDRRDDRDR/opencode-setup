@@ -24,6 +24,7 @@
     "build": "vite build",
     "dev": "vite build --watch",
     "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke-rune.mjs && node scripts/smoke-rune-embed.mjs && node scripts/smoke-rpc-resilience.mjs",
     "probe": "bun run scripts/probe.ts",
     "verify": "bun run scripts/verify-state-dir.ts && bun run scripts/verify-jethub.ts && bun run scripts/verify-pages.ts && bun run scripts/verify-import-ui.ts && bun run scripts/verify-logins.ts && bun run scripts/verify-strip.ts && bun run scripts/verify-labels.ts && bun run scripts/verify-download.ts && bun run scripts/verify-hub-shape.ts && bun run scripts/check-rpc-parity.ts"
   },
