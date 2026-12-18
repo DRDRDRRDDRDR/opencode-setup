@@ -177,6 +177,28 @@ node .\scripts\pget.cjs <url> <输出路径> 12 http://127.0.0.1:3067
 由 `setup.ps1` 的 `bun install` 现场生成，不进仓库。如果安装后该插件报错，
 进 `plugins/opencode-providers-hub` 手动跑一次 `bun install`。
 
+**两个 Rune 冒烟脚本需要在插件目录里装过依赖**
+
+`scripts/smoke-rpc-resilience.mjs` 会直接 import `src/index.ts`，因此需要
+`@opencode/plugin`、`@deepseek-ai/*`、`dsh-providers-hub` 都在
+`plugins/opencode-providers-hub/node_modules` 里。`scripts/smoke-rune-embed.mjs`
+还需要 `happy-dom`（devDependency）。在只复制了源码和 dist 的部署目录里直接跑，
+以前会抛 `ERR_MODULE_NOT_FOUND`，看不出该做什么。
+
+现在两个脚本都自己处理这件事：
+
+```powershell
+cd plugins\opencode-providers-hub
+bun install                 # 一次装齐，两个脚本都能跑
+node scripts\smoke-rpc-resilience.mjs    # 11/11 passed
+node scripts\smoke-rune-embed.mjs        # PASS Rune embed
+```
+
+`smoke-rpc-resilience.mjs` 在检测不到 `node_modules` 时会直接打印上面这两条命令
+并以 exit 3 退出，不再丢一个模块找不到的堆栈。`smoke-rune-embed.mjs` 缺少
+`happy-dom` 时会先在本机和上层目录找，找不到就把 `happy-dom@21.0.4` 拉到一个
+临时目录里用，所以没装 devDependency 也能跑；拉不到才报错并给出 `bun add -d happy-dom`。
+
 **bun 全局缓存可能被写坏**
 
 现象是构建或运行时报 `Cannot find module ...`、`_lruCache is not a constructor`

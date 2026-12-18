@@ -4,7 +4,9 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { runInNewContext } from "node:vm"
+import { resolveDevModule } from "./lib/resolve-dev-module.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 // The plugin folder is CommonJS for Psychoscript; this repo is type: module,
@@ -17,7 +19,12 @@ const loadCommonJs = (path) => {
 const web = loadCommonJs("rune/web.js")
 const runtime = loadCommonJs("rune/embed-runtime.js")
 const bundle = loadCommonJs("rune/embed-bundle.js")
-const { Window } = await import("happy-dom")
+// happy-dom is a devDependency. A deployment that ships dist plus production
+// node_modules does not have it, so the resolver falls back to a temp install
+// instead of failing the whole smoke test with MODULE_NOT_FOUND.
+const { Window } = await import(pathToFileURL(
+  resolve(await resolveDevModule("happy-dom", "21.0.4", root)),
+).href)
 
 const window = new Window({ url: "http://localhost/" })
 const g = globalThis

@@ -9,8 +9,25 @@
  * that setup resolves instead of rejecting.
  */
 import { pathToFileURL } from "node:url"
+import { existsSync } from "node:fs"
+import { resolve } from "node:path"
 
-const ENTRY = "C:/Users/DR/opencode/opencode-providers-hub/src/index.ts"
+// Resolve the entry relative to this file. An absolute path tied to one
+// developer's checkout made the script unrunnable anywhere else.
+const ROOT = resolve(import.meta.dirname, "..")
+const ENTRY = resolve(ROOT, "src", "index.ts")
+
+// The plugin's source imports the host-provided and third-party packages from
+// node_modules. A deployment directory that skipped `bun install` cannot run
+// this test, and the raw MODULE_NOT_FOUND tells the operator nothing useful.
+if (!existsSync(resolve(ROOT, "node_modules"))) {
+  console.error(
+    `smoke-rpc-resilience: dependencies are not installed in ${ROOT}\n` +
+      `Install them first:\n  cd "${ROOT}"\n  bun install\n` +
+      `Then re-run: node scripts/smoke-rpc-resilience.mjs`,
+  )
+  process.exit(3)
+}
 
 const results = []
 function check(name, ok, detail) {
