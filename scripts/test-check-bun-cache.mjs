@@ -70,15 +70,34 @@ const again = run()
 assert.equal(again.status, 0)
 assert.ok(again.stdout.includes("bun cache OK"), again.stdout)
 
-// An unreadable cache directory is a hard error, not a silent pass.
+// An explicitly named cache that does not exist is a typo or a bad path: fail.
 const missing = spawnSync(process.execPath, [script, "--dir", join(cache, "does-not-exist")], { encoding: "utf8" })
-assert.equal(missing.status, 2, "a missing cache directory must exit 2")
+assert.equal(missing.status, 2, "a missing explicit cache directory must exit 2")
 
-// The script also works against the real cache, reporting without mutating it.
+// An unset default cache is simply a machine that never installed anything yet.
+// CI starts exactly there, so this must report clean instead of failing.
+const absent = join(cache, "never-created")
+const empty = spawnSync(process.execPath, [script], {
+  encoding: "utf8",
+  env: { ...process.env, BUN_INSTALL_CACHE_DIR: absent },
+})
+assert.equal(empty.status, 0, `absent default cache must exit 0: ${empty.stdout}${empty.stderr}`)
+assert.ok(empty.stdout.includes("bun cache empty"), empty.stdout)
+const emptyJson = spawnSync(process.execPath, [script, "--json"], {
+  encoding: "utf8",
+  env: { ...process.env, BUN_INSTALL_CACHE_DIR: absent },
+})
+assert.equal(emptyJson.status, 0)
+const emptyState = JSON.parse(emptyJson.stdout.slice(emptyJson.stdout.indexOf("{")))
+assert.equal(emptyState.exists, false)
+assert.deepEqual(emptyState.corrupt, [])
+
+// Against whatever real cache this machine has, the script reports and does not
+// mutate it. A fresh runner may have none, which is fine too.
 const real = spawnSync(process.execPath, [script, "--json"], { encoding: "utf8" })
 assert.equal(real.status, 0, real.stderr)
 const realState = JSON.parse(real.stdout.slice(real.stdout.indexOf("{")))
-assert.ok(realState.scanned.packages > 0, "real cache must contain packages")
+assert.ok(typeof realState.scanned.packages === "number")
 assert.ok(Array.isArray(realState.corrupt))
 
 rmSync(cache, { recursive: true, force: true })

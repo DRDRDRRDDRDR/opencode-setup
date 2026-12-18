@@ -52,7 +52,11 @@ function bunCacheDir() {
 
 const cacheDir = explicitDir || bunCacheDir()
 
-if (!existsSync(cacheDir)) {
+// A machine that never ran `bun install` has no cache yet. That is a clean
+// state, not an error: CI runners start exactly like this, and failing there
+// would block the first build for a problem that cannot exist yet.
+const cacheExists = existsSync(cacheDir)
+if (!cacheExists && explicitDir) {
   console.error(`bun cache directory not found: ${cacheDir}`)
   process.exit(2)
 }
@@ -103,23 +107,25 @@ function inspect(parent, folder, display) {
   })
 }
 
-for (const entry of readdirSync(cacheDir)) {
-  const path = join(cacheDir, entry)
-  let isDir = false
-  try {
-    isDir = statSync(path).isDirectory()
-  } catch {
-    continue
-  }
-  if (!isDir) continue
-  counts.folders += 1
+if (cacheExists) {
+  for (const entry of readdirSync(cacheDir)) {
+    const path = join(cacheDir, entry)
+    let isDir = false
+    try {
+      isDir = statSync(path).isDirectory()
+    } catch {
+      continue
+    }
+    if (!isDir) continue
+    counts.folders += 1
 
-  if (entry.startsWith("@") && !entry.includes("@@@")) {
-    // A scope folder: its children are `<name>@<version>@@@1`.
-    for (const child of readdirSync(path)) inspect(path, child, `${entry}/${child}`)
-    continue
+    if (entry.startsWith("@") && !entry.includes("@@@")) {
+      // A scope folder: its children are `<name>@<version>@@@1`.
+      for (const child of readdirSync(path)) inspect(path, child, `${entry}/${child}`)
+      continue
+    }
+    inspect(cacheDir, entry, entry)
   }
-  inspect(cacheDir, entry, entry)
 }
 
 if (fix) {
@@ -135,10 +141,12 @@ if (fix) {
 }
 
 if (asJson) {
-  console.log(JSON.stringify({ cacheDir, scanned: counts, corrupt, fixed: fix }, null, 2))
+  console.log(JSON.stringify({ cacheDir, exists: cacheExists, scanned: counts, corrupt, fixed: fix }, null, 2))
 } else {
   const label = fix ? "repaired" : "corrupt"
-  if (corrupt.length === 0) {
+  if (!cacheExists) {
+    console.log(`bun cache empty: ${cacheDir} does not exist yet`)
+  } else if (corrupt.length === 0) {
     console.log(`bun cache OK: ${counts.packages} packages under ${cacheDir}`)
   } else {
     console.log(`${corrupt.length} ${label} cache entries under ${cacheDir}`)
